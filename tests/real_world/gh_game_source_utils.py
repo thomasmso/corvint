@@ -89,6 +89,10 @@ class MaxApp:
 
     android_package: str
     ios_bundle_id: str
+    ad_units: dict[str, dict[str, str]]
+    """
+    Platform (`android`, `ios`) to ad format (`interstitial`, `rewarded`) to ad unit ID.
+    """
 
 
 def load_games(path: Path = GAMES_FILE) -> dict[str, Game]:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -167,6 +168,10 @@ def test_games_toml_commits_are_full_shas() -> None:
     max_app = load_max_app()
     assert max_app.android_package.count(".") >= 2
     assert max_app.ios_bundle_id.count(".") >= 2
+    assert sorted(max_app.ad_units) == ["android", "ios"]
+    for platform, units in max_app.ad_units.items():
+        for ad_format, ad_unit_id in units.items():
+            assert re.fullmatch(r"[0-9a-f]{16}", ad_unit_id), f"{platform} {ad_format}"
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.case_id)
