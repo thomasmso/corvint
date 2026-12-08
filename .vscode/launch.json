@@ -104,6 +104,55 @@
       "envFile": "${workspaceFolder}/.env",
       "console": "integratedTerminal",
       "justMyCode": true
+    },
+    {
+      "name": "adtech panel",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "adtech_agents.cli",
+      "args": [
+        "panel",
+        "--open"
+      ],
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "cwd": "${workspaceFolder}",
+      "envFile": "${workspaceFolder}/.env",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "adtech panel (no browser)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "adtech_agents.cli",
+      "args": [
+        "panel"
+      ],
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "cwd": "${workspaceFolder}",
+      "envFile": "${workspaceFolder}/.env",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "presentation": {
+        "hidden": true
+      }
+    },
+    {
+      "name": "panel page (npm run dev)",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "npm run dev -- --open",
+      "cwd": "${workspaceFolder}/panel"
+    }
+  ],
+  "compounds": [
+    {
+      "name": "panel + page with hot reload",
+      "configurations": [
+        "adtech panel (no browser)",
+        "panel page (npm run dev)"
+      ],
+      "stopAll": true
     }
   ]
 }
