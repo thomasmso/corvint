@@ -8,8 +8,10 @@ dist/
 .mypy_cache/
 .ruff_cache/
 
-# Eval results
+# Eval results, exported Harbor tasks and Harbor jobs
 eval-results/
+harbor-tasks/
+jobs/
 
 # Local configuration and secrets
 .env

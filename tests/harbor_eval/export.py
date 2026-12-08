@@ -1,0 +1,186 @@
+"""
+Write each eval case as a Harbor task directory:
+
+    <case_id>/
+      task.toml
+      instruction.md          what to audit and where to write the report
+      environment/Dockerfile  the app at /app, plus pydantic for the verifier
+      environment/app/        the fixture, or the real-world case checked out (without .git)
+      tests/test.sh           runs grade.py
+      tests/case.json         expected and acceptable findings, no description
+      tests/grade.py, tests/adtech_agents/  the grader and the scoring code it imports
+      solution/solve.sh       writes solution/report.json, the expected findings as a report
+
+The agent sees only /app and the instruction; Harbor copies tests/ in after the agent ran.
+`harbor run -a oracle` runs solve.sh instead of an agent and must score 1 on every task.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from collections.abc import Iterator
+from importlib.metadata import version
+from pathlib import Path
+from typing import Literal
+
+from adtech_agents.evals import load_cases
+from adtech_agents.rules import PLATFORMS, RULES, render_rule_ids
+from adtech_agents.schemas import AgentOutput, Evidence, Finding
+from adtech_agents.scoring import ScoredCase
+from tests.real_world.cases import CASES
+from tests.real_world.gh_game_source_utils import checkout_case
+
+Suite = Literal["fixtures", "real-world"]
+SUITES: tuple[Suite, ...] = ("fixtures", "real-world")
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+FIXTURE_SUITE = REPO_ROOT / "tests/evals/cases.jsonl"
+SCORING_MODULES = ("rules.py", "schemas.py", "scoring.py")
+
+INSTRUCTION = """\
+Audit the AppLovin MAX integration of the app in `/app`. Do not change any file in `/app`.
+
+Report each problem as one finding with one of these rule ids:
+
+{rule_ids}
+
+Write the report as JSON to `/logs/agent/report.json`, matching this JSON schema. Evidence file
+paths are relative to `/app`.
+
+```json
+{schema}
+```
+"""
+
+DOCKERFILE = """\
+FROM python:3.12-slim
+RUN pip install --no-cache-dir pydantic=={pydantic}
+COPY app/ /app/
+WORKDIR /app
+"""
+
+TEST_SH = """\
+#!/bin/bash
+PYTHONPATH=/tests python3 /tests/grade.py
+"""
+
+SOLVE_SH = """\
+#!/bin/bash
+mkdir -p /logs/agent && cp /solution/report.json /logs/agent/report.json
+"""
+
+TASK_TOML = """\
+schema_version = "1.4"
+
+[metadata]
+case_id = "{case_id}"
+suite = "{suite}"
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 120.0
+
+[environment]
+build_timeout_sec = 600.0
+"""
+
+
+def export_suite(suite: Suite, out: Path, case_ids: list[str] | None = None) -> list[Path]:
+    """
+    Write one task per scored case of the suite (or only `case_ids`) under `out`.
+    """
+    out.mkdir(parents=True, exist_ok=True)
+    tasks = []
+    for case, app in _cases(suite, set(case_ids) if case_ids else None):
+        task = out / case.case_id
+        if task.exists():
+            shutil.rmtree(task)
+        write_task(task, case, app, suite)
+        tasks.append(task)
+    return tasks
+
+
+def write_task(task: Path, case: ScoredCase, app: Path, suite: Suite) -> None:
+    environment = task / "environment"
+    tests = task / "tests"
+    shutil.copytree(app, environment / "app", ignore=shutil.ignore_patterns(".git"))
+    (task / "task.toml").write_text(TASK_TOML.format(case_id=case.case_id, suite=suite))
+    (task / "instruction.md").write_text(
+        INSTRUCTION.format(
+            rule_ids=render_rule_ids(PLATFORMS),
+            schema=json.dumps(AgentOutput.model_json_schema(), indent=2),
+        )
+    )
+    (environment / "Dockerfile").write_text(DOCKERFILE.format(pydantic=version("pydantic")))
+    tests.mkdir()
+    (tests / "case.json").write_text(case.model_dump_json(indent=2) + "\n")
+    test_sh = tests / "test.sh"
+    test_sh.write_text(TEST_SH)
+    test_sh.chmod(0o755)
+    shutil.copy(Path(__file__).with_name("grade.py"), tests / "grade.py")
+    solution = task / "solution"
+    solution.mkdir()
+    (solution / "report.json").write_text(oracle_report(case).model_dump_json(indent=2) + "\n")
+    solve_sh = solution / "solve.sh"
+    solve_sh.write_text(SOLVE_SH)
+    solve_sh.chmod(0o755)
+    package = tests / "adtech_agents"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    for module in SCORING_MODULES:
+        shutil.copy(REPO_ROOT / "src/adtech_agents" / module, package / module)
+
+
+def oracle_report(case: ScoredCase) -> AgentOutput:
+    """
+    A report with exactly the expected findings, each citing its first expected file.
+    """
+    severity = {rule.rule_id: rule.severity for rule in RULES}
+    return AgentOutput(
+        summary="The case's expected findings.",
+        findings=[
+            Finding(
+                rule_id=expected.rule_id,
+                subject=expected.subject,
+                title=expected.rule_id,
+                severity=severity[expected.rule_id],
+                description="Expected finding.",
+                evidence=[
+                    Evidence(
+                        file_path=expected.files[0],
+                        line_start=None,
+                        line_end=None,
+                        description="Expected file.",
+                    )
+                ],
+                recommendation="",
+                verification_status="evidence_verified",
+            )
+            for expected in case.expected_findings
+        ],
+    )
+
+
+def _cases(suite: Suite, only: set[str] | None) -> Iterator[tuple[ScoredCase, Path]]:
+    if suite == "fixtures":
+        for eval_case in load_cases(FIXTURE_SUITE):
+            if only is None or eval_case.case_id in only:
+                yield _scored(eval_case), (FIXTURE_SUITE.parent / eval_case.fixture).resolve()
+        return
+    for case in CASES:
+        if case.expected_findings is None or (only is not None and case.case_id not in only):
+            continue
+        scored = ScoredCase(
+            case_id=case.case_id,
+            expected_findings=case.expected_findings,
+            acceptable_findings=case.acceptable_findings,
+        )
+        with checkout_case(case) as app:
+            yield scored, app
+
+
+def _scored(case: ScoredCase) -> ScoredCase:
+    return ScoredCase.model_validate(case.model_dump(include=set(ScoredCase.model_fields)))

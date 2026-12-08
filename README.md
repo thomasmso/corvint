@@ -136,7 +136,7 @@ and writes everything (per-case pass/fail, misses, false alarms, each full repor
 
 ### How it is scored
 
-The grader is code, not an LLM judge (`src/adtech_agents/evals.py`):
+The grader is code, not an LLM judge (`src/adtech_agents/scoring.py`):
 
 1. Before scoring, every cited file and line range is checked against the fixture; findings citing
    nothing real are dropped (`validate_findings` in
@@ -163,6 +163,31 @@ The grader is code, not an LLM judge (`src/adtech_agents/evals.py`):
   of its three runs, which cases fail most and the answer leak that was found and fixed. Each
   step was run in a separate copy of the repository; the steps are not separate commits, so only
   the current prompt is reproducible directly from this checkout.
+
+### Through Harbor
+
+[Harbor](https://harborframework.com) runs each case in its own Docker container, also for the
+real-world cases, which `adtech eval` does not run. Each case becomes a task: the app at `/app`,
+and a verifier that scores the report with the same grader and writes `reward` (1 when the case
+passes), `tp`, `fp` and `fn`. Corvint runs as an installed agent: Harbor installs this checkout
+into the container and runs `adtech audit` there with the saved reference data. Needs Docker.
+
+```bash
+uv sync --group harbor
+uv run python -m tests.harbor_eval export --suite real-world --out harbor-tasks/real-world
+PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/real-world \
+    -a tests.harbor_eval.agent:CorvintAgent --ak auditor=platform -n 4
+```
+
+`--suite fixtures` exports the fixture cases; `--case <id>` (repeatable) exports only those. The
+tasks are generated from the cases each time (a real-world task is about 88 MB) and git-ignored.
+Each task's `solution/` holds the expected findings as a report: `harbor run -a oracle` (no model
+calls) must score 1 on every task, which checks the verifier and the cases.
+**Each trial calls the model and costs money**, like `adtech eval`. A Harbor run tests one agent,
+so run it once per `--ak auditor=…` to compare auditors; `-m openai/<model>` picks the model.
+Results go to `jobs/` (`harbor view jobs`); each trial keeps the report, the audit log and the
+verifier's `score.json` with the misses and false positives. The task instruction lists the rule
+ids and the report format, so other Harbor agents can be scored on the same tasks.
 
 ## 6. Optional: pull requests through a GitHub App
 
@@ -246,8 +271,10 @@ Two agents, built on the [OpenAI Agents SDK](https://github.com/openai/openai-ag
 
 Our code, never the model, fetches the newest `AppLovinSDK` version (CocoaPods trunk) and
 `applovin-sdk` version (Maven Central), the newest adapter versions (AppLovin's Integration
-Manager) and AppLovin's SKAdNetwork IDs before each audit, and computes the comparisons the model sees. The model never supplies paths outside the
-repository, URLs or shell commands, and repository content is treated as untrusted data.
+Manager) and AppLovin's SKAdNetwork IDs before each audit (or loads a saved copy with
+`adtech audit --reference-data`), and computes the comparisons the model sees. The model never
+supplies paths outside the repository, URLs or shell commands, and repository content is treated
+as untrusted data.
 
 ```text
 src/adtech_agents/
@@ -269,7 +296,8 @@ src/adtech_agents/
   workspace.py               temporary worktree or clone, commit, push
   github_app.py              GitHub App tokens and pull requests
   rules.py                   rule ids and per-platform wording, shared by prompts and evaluation
-  evals.py                   evaluation runner and grader
+  evals.py                   fixture evaluation runner (`adtech eval`)
+  scoring.py                 the grader, shared with the Harbor verifier
   config.py                  settings (model turns, URLs, timeouts, paths)
 tests/
   fixtures/                  generated Xcode test apps (fixture data)
@@ -279,6 +307,7 @@ tests/
                              uv run python -m tests.real_world list | checkout <case> --out <dir>
   real_world/games.toml      each game's upstream, fork, commits and build command; the MAX app IDs
   evals/                     cases.jsonl, reference_data.json, ablation.md
+  harbor_eval/               Harbor task export, verifier (grade.py) and installed agent
 games/                       the forks as git submodules, at the commits in games.toml
                              (optional: git submodule update --init; the cases fetch on their own)
 ```
@@ -291,7 +320,7 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pyt
 
 To step through in Cursor or VS Code, use the configurations in `.vscode/launch.json` (F5).
 
-Not in v0: Unity apps, pull requests and build checks for Android apps, an evaluation runner for
-the real-world cases (planned through Harbor), Swift Package Manager installs, adapters other than Google and
+Not in v0: Unity apps, pull requests and build checks for Android apps, Swift Package Manager
+installs, adapters other than Google and
 Unity Ads, adapter/SDK compatibility checks, running the app on a simulator or device, builds on a
 remote runner, Slack, and an evaluation of the chat agent.
