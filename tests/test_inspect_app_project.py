@@ -15,7 +15,11 @@ from tests.conftest import FIXTURES, REFERENCE_DATA, MakeRepo
 
 SNAPSHOT = load_reference_data(REFERENCE_DATA)
 REFERENCE = ReferenceData(
-    latest_sdk_version="13.7.0", adapter_versions={}, skadnetwork_ids=["a.sk"]
+    latest_sdk_version="13.7.0",
+    adapter_versions={},
+    skadnetwork_ids=["a.sk"],
+    latest_android_sdk_version="13.7.1",
+    android_adapter_versions={},
 )
 INFO_PLIST = "PuzzleQuest/Info.plist"
 

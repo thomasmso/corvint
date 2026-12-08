@@ -20,7 +20,9 @@ committed.
 
 `tests/evals/reference_data.json` is fixture data too: a snapshot of the reference data (newest
 AppLovinSDK 13.7.0 and AppLovin's 152 SKAdNetwork IDs) taken on 2026-11-05, used by the evals and
-by `tests/generate_fixtures.py`.
+by `tests/generate_fixtures.py`. The Android fields (newest applovin-sdk 13.7.1, Google adapter
+25.5.0.0, Unity Ads adapter 4.22.0.0) were added on 2026-12-07; the iOS fields were left as they were
+so the iOS evals don't change.
 
 | Defect (fixture suffix) | Swift | Objective-C | Change from the clean app |
 | --- | --- | --- | --- |

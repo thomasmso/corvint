@@ -157,5 +157,10 @@
     "ydx93a7ass.skadnetwork",
     "zmvfpc5aq8.skadnetwork",
     "zq492l623r.skadnetwork"
-  ]
+  ],
+  "latest_android_sdk_version": "13.7.1",
+  "android_adapter_versions": {
+    "com.applovin.mediation:google-adapter": "25.5.0.0",
+    "com.applovin.mediation:unityads-adapter": "4.22.0.0"
+  }
 }

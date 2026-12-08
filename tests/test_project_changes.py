@@ -25,6 +25,8 @@ REFERENCE = ReferenceData(
     latest_sdk_version="13.7.0",
     adapter_versions={ADMOB_ADAPTER_POD: "13.11.0.0", UNITY_POD: "4.21.0.1"},
     skadnetwork_ids=[],
+    latest_android_sdk_version="13.7.1",
+    android_adapter_versions={},
 )
 PLACEHOLDER = Config().ADMOB_APP_ID_PLACEHOLDER
 

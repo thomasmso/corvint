@@ -33,9 +33,14 @@ class Config:
     # Fetched by our code at the start of each audit, never by the model.
     # Newest published AppLovinSDK version (CocoaPods trunk).
     SDK_VERSIONS_URL: str = "https://trunk.cocoapods.org/api/v1/pods/AppLovinSDK"
+    # Newest published applovin-sdk version (Maven Central).
+    ANDROID_SDK_VERSIONS_URL: str = (
+        "https://repo1.maven.org/maven2/com/applovin/applovin-sdk/maven-metadata.xml"
+    )
     # AppLovin's SKAdNetwork IDs (https://support.applovin.com/en/max/ios/overview/skadnetwork).
     SKADNETWORK_IDS_URL: str = "https://skadnetwork-ids.applovin.com/v1/skadnetworkids.json"
-    # Check for newest iOS mediation adapter versions (via AppLovin's Integration Manager API)
+    # Check for newest iOS and Android mediation adapter versions (via AppLovin's Integration
+    # Manager API)
     ADAPTER_VERSIONS_URL: str = (
         "https://unity.applovin.com/max/1.0/integration_manager_info?plugin_version=13.6.4"
     )
