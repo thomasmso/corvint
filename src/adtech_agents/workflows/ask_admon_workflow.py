@@ -7,6 +7,7 @@ from __future__ import annotations
 from agents import Model, RunConfig, Runner
 
 from adtech_agents.agents.admon_agent import build_admon_agent
+from adtech_agents.board import BoardSeat
 from adtech_agents.context import Context
 from adtech_agents.schemas import AdMonAnswer
 from adtech_agents.step_logger import StepLogger
@@ -18,9 +19,11 @@ async def ask_admon(
     ctx: Context,
     max_api_url: str | None = None,
     model: str | Model | None = None,
+    seat: BoardSeat | None = None,
 ) -> AdMonAnswer:
     """
     Ask AdMon; `model` defaults to `Config.ADMON_MODEL`, `max_api_url` to `Config.MAX_API_URL`.
+    With `seat`, each MAX API lookup is posted to the board as a note.
     """
     config = ctx.config
     if not config.MAX_API_KEY:
@@ -32,9 +35,10 @@ async def ask_admon(
             max_api_url=max_api_url or config.MAX_API_URL,
             api_key=config.MAX_API_KEY,
             timeout_seconds=config.HTTP_TIMEOUT_SECONDS,
+            board_seat=seat,
         ),
         max_turns=config.ADMON_MAX_TURNS,
-        hooks=StepLogger(),
+        hooks=StepLogger(seat),
         run_config=RunConfig(tracing_disabled=True),
     )
     return result.final_output_as(AdMonAnswer)

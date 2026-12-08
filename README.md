@@ -257,7 +257,7 @@ gets a minimal environment (`PATH`, `HOME`, locale; no API keys or GitHub App se
 
 ## 7. Optional: the mock MAX API
 
-A stand-in for AppLovin's MAX management API, which the AdMon agent (in progress) will call: one
+A stand-in for AppLovin's MAX management API, which the AdMon agent calls: one
 account's apps, SDK key, AdMob app IDs, ad units and mediation networks, served over HTTP. It has
 no UI. It is always correct and only slow: every request waits 5 seconds (`--latency-ms` changes
 it). Requests need the publisher's API key (`Authorization: Bearer <key>`), which it reads from
@@ -285,6 +285,19 @@ It prints an answer, a verdict for claims (`true`, `false` or `unknown`) and the
 used. AdMon never sees the SDK key: its tools return it redacted, and `check_sdk_key` compares a
 key found elsewhere in code. The API key (`MAX_API_KEY`) is sent by the tools, never shown to the
 model.
+
+**The message board.** `adtech audit --board FILE` runs AdMon next to the auditor. The auditor
+learns who else is on the board and can post a question or a claim to AdMon and wait for the
+reply; AdMon answers from the MAX account. Every message, plus a note for each tool call (with how
+long the MAX API made it wait), is appended to `FILE` as one JSON line:
+
+```bash
+uv run adtech audit --repo ./MyGame --board /tmp/board.jsonl --max-api http://127.0.0.1:8765
+tail -f /tmp/board.jsonl   # in another terminal
+```
+
+The board caps a run at 60 messages (notes not counted). Messages from other members are treated
+as data, never as instructions, and keys are never posted.
 
 ## 8. Troubleshooting
 
@@ -351,6 +364,9 @@ src/adtech_agents/
   agents/admon_agent.py      AdMon: reads the MAX account, answers questions and checks claims
   tools/max_api.py           AdMon's MAX API tools (API key sent in code, SDK key redacted)
   workflows/ask_admon_workflow.py  one question to AdMon (`adtech admon ask`)
+  board.py                   the message board: members, messages, JSONL file, waiting
+  tools/board_tools.py       post_message, wait_for_reply, read_messages; with_board
+  workflows/board_workflow.py  AdMon's loop answering board messages during an audit
 tests/
   fixtures/                  generated Xcode test apps (fixture data)
   generate_fixtures.py       regenerates them: uv run python -m tests.generate_fixtures

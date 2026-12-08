@@ -8,6 +8,7 @@ Full prompts and responses stay out of the console; see `Config.LOG_AGENT_DATA` 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import time
@@ -18,6 +19,7 @@ from agents.items import ModelResponse, TResponseInputItem
 from agents.run_context import AgentHookContext
 from agents.tool_context import ToolContext
 
+from adtech_agents.board import BoardError, BoardSeat
 from adtech_agents.tools.common import AuditContext
 
 MAX_ARGS_CHARS = 120
@@ -29,9 +31,14 @@ class StepLogger(RunHooks[Any]):
     turn: int
     started: float
 
-    def __init__(self) -> None:
+    def __init__(self, seat: BoardSeat | None = None) -> None:
         self.turn = 0
         self.started = time.monotonic()
+        self.seat = seat
+        """
+        When set, each tool call (other than the board's own) is posted to the board as a note.
+        """
+        self._tool_started: dict[str, float] = {}
 
     async def on_agent_start(self, context: AgentHookContext[Any], agent: Agent[Any]) -> None:
         self.started = time.monotonic()
@@ -66,6 +73,7 @@ class StepLogger(RunHooks[Any]):
     ) -> None:
         args = context.tool_arguments if isinstance(context, ToolContext) else ""
         logging.getLogger(PROGRESS_LOGGER).info(describe_tool_call(tool.name, args))
+        self._tool_started[_call_id(context, tool)] = time.monotonic()
 
     async def on_tool_end(
         self,
@@ -78,6 +86,19 @@ class StepLogger(RunHooks[Any]):
         if len(args) > MAX_ARGS_CHARS:
             args = args[:MAX_ARGS_CHARS] + "…"
         logging.info(f"turn {self.turn}  {tool.name}({args}) -> {_summarize(result)}")
+        started = self._tool_started.pop(_call_id(context, tool), None)
+        if self.seat is not None and tool.name not in BOARD_TOOL_NAMES:
+            raw = context.tool_arguments if isinstance(context, ToolContext) else ""
+            step = describe_tool_call(tool.name, raw).removesuffix("…")
+            waited = None if started is None else round((time.monotonic() - started) * 1000)
+            with contextlib.suppress(BoardError):
+                await self.seat.board.post(
+                    self.seat.member,
+                    "all",
+                    "note",
+                    f"{step}: {_summarize(result)}",
+                    waited_ms=waited,
+                )
 
     async def on_agent_end(
         self, context: AgentHookContext[Any], agent: Agent[Any], output: Any
@@ -89,6 +110,13 @@ class StepLogger(RunHooks[Any]):
             f"{agent.name}: {outcome} in {time.monotonic() - self.started:.1f}s "
             f"({usage.requests} model calls, {usage.total_tokens} tokens)"
         )
+
+
+BOARD_TOOL_NAMES = frozenset({"post_message", "wait_for_reply", "read_messages"})
+
+
+def _call_id(context: RunContextWrapper[Any], tool: Tool) -> str:
+    return context.tool_call_id if isinstance(context, ToolContext) else tool.name
 
 
 def describe_tool_call(name: str, arguments: str) -> str:
@@ -119,6 +147,12 @@ def describe_tool_call(name: str, arguments: str) -> str:
             return "Looking up ad units in the MAX account…"
         case "list_networks":
             return "Looking up mediation networks in the MAX account…"
+        case "post_message":
+            return "Posting on the message board…"
+        case "wait_for_reply":
+            return "Waiting for a reply on the message board…"
+        case "read_messages":
+            return "Reading the message board…"
         case _:
             return f"Running {name}…"
 

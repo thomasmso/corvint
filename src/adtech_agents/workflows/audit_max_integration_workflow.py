@@ -1,15 +1,19 @@
 """
 `audit_max_integration`: inspect the project, run the auditor for the chosen mode, then reject
-findings that cite nonexistent lines.
+findings that cite nonexistent lines. With a `BoardRun`, the auditor shares a message board with
+AdMon, which answers from the MAX account while the audit runs.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from pathlib import Path
 
 from agents import RunConfig, Runner
 
 from adtech_agents.agents.max_audit_agent import AuditorMode, build_audit_agent
+from adtech_agents.board import BoardSeat
 from adtech_agents.context import Context
 from adtech_agents.reference_data import ReferenceData, fetch_reference_data
 from adtech_agents.rules import PLATFORM_NAMES, PLATFORMS
@@ -22,9 +26,11 @@ from adtech_agents.schemas import (
     RejectedFinding,
 )
 from adtech_agents.step_logger import StepLogger
+from adtech_agents.tools.board_tools import with_board
 from adtech_agents.tools.code_search import read_repo_lines
 from adtech_agents.tools.common import AuditContext, ToolError
 from adtech_agents.tools.inspect_app_project import inspect_app_project
+from adtech_agents.workflows.board_workflow import BoardRun, serve_admon
 
 # TODO: In the future, this workflow-specific task can be used to
 # pass run-specific information such as a focus, publisher context, etc.
@@ -36,6 +42,7 @@ async def audit_max_integration(
     ctx: Context,
     reference_data: ReferenceData | None = None,
     auditor: AuditorMode = "platform",
+    board: BoardRun | None = None,
 ) -> AuditReport:
     """
     Audit the AppLovin MAX integration of a repository. In `platform` mode each detected
@@ -44,15 +51,37 @@ async def audit_max_integration(
     root = repo_path.resolve()
     reference_data = reference_data or fetch_reference_data(ctx.config)
     projects = inspect_app_project(root, ctx.config, reference_data)
+    if board is None:
+        return await _audit(root, ctx, reference_data, auditor, projects, None)
+    admon = asyncio.create_task(serve_admon(board, ctx))
+    try:
+        return await _audit(
+            root, ctx, reference_data, auditor, projects, BoardSeat(board.board, "auditor")
+        )
+    finally:
+        admon.cancel()
+        [outcome] = await asyncio.gather(admon, return_exceptions=True)
+        if isinstance(outcome, Exception):
+            logging.error(f"AdMon stopped with an error: {outcome!r}")
+
+
+async def _audit(
+    root: Path,
+    ctx: Context,
+    reference_data: ReferenceData,
+    auditor: AuditorMode,
+    projects: list[ProjectInfo],
+    seat: BoardSeat | None,
+) -> AuditReport:
     if auditor != "platform":
-        output = await _run_auditor(root, ctx, reference_data, auditor, projects)
+        output = await _run_auditor(root, ctx, reference_data, auditor, projects, seat)
         findings, rejected = validate_findings(output.findings, root)
         return AuditReport(summary=output.summary, findings=findings, rejected_findings=rejected)
 
     summaries: list[str] = []
     all_findings: list[Finding] = []
     for project in projects:
-        output = await _run_auditor(root, ctx, reference_data, auditor, [project])
+        output = await _run_auditor(root, ctx, reference_data, auditor, [project], seat)
         summaries.append(
             output.summary
             if len(projects) == 1
@@ -71,14 +100,18 @@ async def _run_auditor(
     reference_data: ReferenceData,
     auditor: AuditorMode,
     projects: list[ProjectInfo],
+    seat: BoardSeat | None = None,
 ) -> AgentOutput:
     platforms = tuple(p.platform for p in projects) if auditor == "platform" else PLATFORMS
+    agent = build_audit_agent(auditor, platforms, reference_data)
+    if seat is not None:
+        agent = with_board(agent, seat.member)
     result = await Runner.run(
-        build_audit_agent(auditor, platforms, reference_data),
+        agent,
         TASK,
-        context=AuditContext(repo_root=root, projects=projects),
+        context=AuditContext(repo_root=root, projects=projects, board_seat=seat),
         max_turns=ctx.config.MAX_TURNS,
-        hooks=StepLogger(),
+        hooks=StepLogger(seat),
         run_config=RunConfig(tracing_disabled=True),
     )
     return result.final_output_as(AgentOutput)

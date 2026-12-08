@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from agents import Agent, FunctionTool
+
+from adtech_agents import board as board_module
+from adtech_agents.agents.max_audit_agent import AuditorMode, build_audit_agent
+from adtech_agents.board import Board, BoardError, BoardMessage
+from adtech_agents.config import Config
+from adtech_agents.context import Context
+from adtech_agents.reference_data import load_reference_data
+from adtech_agents.rules import Platform
+from adtech_agents.schemas import AccountFact, AdMonAnswer, AgentOutput
+from adtech_agents.tools.board_tools import with_board
+from adtech_agents.tools.common import AuditContext
+from adtech_agents.workflows import audit_max_integration_workflow as workflow
+from adtech_agents.workflows.board_workflow import BoardRun, serve_admon
+from tests.conftest import REFERENCE_DATA, MakeRepo
+from tests.real_world.max_account import FAKE_SDK_KEY, max_account, running_max_api
+from tests.scripted_model import ScriptedModel, call, reply
+
+SNAPSHOT = load_reference_data(REFERENCE_DATA)
+API_KEY = "test-api-key"
+
+
+def _lines(path: Path) -> list[BoardMessage]:
+    return [BoardMessage.model_validate_json(line) for line in path.read_text().splitlines()]
+
+
+def test_posts_are_appended_to_the_file_and_read_by_recipient(tmp_path: Path) -> None:
+    async def scenario() -> Board:
+        board = Board(tmp_path / "board.jsonl", run_id="r1")
+        await board.post("auditor", "admon", "question", "Which ad units exist?")
+        await board.post("auditor", "all", "note", "Reading files: 3 hits")
+        await board.post("admon", "auditor", "answer", "Two.", reply_to="m1")
+        return board
+
+    board = asyncio.run(scenario())
+    saved = _lines(tmp_path / "board.jsonl")
+    assert [(m.id, m.sender, m.kind) for m in saved] == [
+        ("m1", "auditor", "question"),
+        ("m2", "auditor", "note"),
+        ("m3", "admon", "answer"),
+    ]
+    assert {m.run_id for m in saved} == {"r1"}
+    assert [m.id for m in board.read("admon")] == ["m1"]
+    assert [m.id for m in board.read("auditor")] == ["m3"]
+    assert board.read("auditor", since="m3") == []
+
+
+def test_board_refuses_empty_unknown_reply_and_overflow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(board_module, "MAX_MESSAGES", 2)
+
+    async def scenario() -> None:
+        board = Board(tmp_path / "board.jsonl")
+        with pytest.raises(BoardError, match="empty"):
+            await board.post("auditor", "admon", "question", " ")
+        with pytest.raises(BoardError, match="no message m9"):
+            await board.post("auditor", "admon", "answer", "x", reply_to="m9")
+        await board.post("auditor", "admon", "question", "a")
+        for _ in range(3):
+            await board.post("auditor", "all", "note", "notes do not count")
+        await board.post("auditor", "admon", "question", "b")
+        with pytest.raises(BoardError, match="full"):
+            await board.post("auditor", "admon", "question", "c")
+
+    asyncio.run(scenario())
+
+
+def test_wait_for_returns_the_reply_or_times_out(tmp_path: Path) -> None:
+    async def scenario() -> tuple[object, object]:
+        board = Board(tmp_path / "board.jsonl")
+        question = await board.post("auditor", "admon", "question", "q")
+
+        async def answer_later() -> None:
+            await asyncio.sleep(0.05)
+            await board.post("admon", "auditor", "note", "looking it up")
+            await board.post("admon", "auditor", "answer", "a", reply_to=question.id)
+
+        task = asyncio.create_task(answer_later())
+        found = await board.wait_for("auditor", 5, reply_to=question.id)
+        await task
+        missing = await board.wait_for("auditor", 0.05, reply_to="m1", start=len(board.messages))
+        return found, missing
+
+    found, missing = asyncio.run(scenario())
+    assert isinstance(found, tuple)
+    assert found[1].body == "a"
+    assert missing is None
+
+
+def test_with_board_lists_the_other_members_and_adds_the_tools() -> None:
+    agent = with_board(build_audit_agent("platform", ("android",), SNAPSHOT), "auditor")
+    assert isinstance(agent.instructions, str)
+    section = agent.instructions.split("## Message board", 1)[1]
+    assert "- admon: AdMon" in section
+    assert "- auditor:" not in section
+    assert "Never post keys or\nsecrets" in section
+    names = {t.name for t in agent.tools if isinstance(t, FunctionTool)}
+    assert {"post_message", "wait_for_reply", "read_messages", "search_code"} <= names
+
+
+def test_admon_answers_a_question_with_an_answer_not_a_verdict(tmp_path: Path) -> None:
+    admon = ScriptedModel(
+        [reply(AdMonAnswer(answer="Which app?", verdict="unknown", facts=[]).model_dump_json())]
+    )
+
+    async def scenario(ctx: Context) -> BoardMessage:
+        board = Board(tmp_path / "board.jsonl")
+        task = asyncio.create_task(serve_admon(BoardRun(board, "http://127.0.0.1:1", admon), ctx))
+        question = await board.post("auditor", "admon", "question", "What ad units exist?")
+        found = await board.wait_for("auditor", 10, reply_to=question.id)
+        task.cancel()
+        assert found is not None
+        return found[1]
+
+    ctx = Context.create(Config(MAX_API_KEY=API_KEY))
+    try:
+        answer = asyncio.run(scenario(ctx))
+    finally:
+        ctx.shutdown()
+    assert (answer.kind, answer.body) == ("answer", "Which app?")
+
+
+def test_audit_with_admon_on_the_board(
+    make_repo: MakeRepo, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    root = make_repo(
+        {
+            "android/build.gradle": (
+                "dependencies { implementation 'com.applovin:applovin-sdk:13.7.1' }\n"
+            ),
+            "android/src/main/AndroidManifest.xml": "<manifest/>\n",
+        }
+    )
+    account = max_account()
+    unit = next(u for u in account.ad_units if u.platform == "android" and u.format == "rewarded")
+    claim = f"Claim: {unit.id} is the Android interstitial ad unit."
+    auditor = ScriptedModel(
+        [
+            call("inspect_app_project"),
+            # m1 is the note for inspect_app_project
+            call("post_message", to="admon", kind="claim", body=claim, refs=None, reply_to=None),
+            call("wait_for_reply", message_id="m2", timeout_seconds=30),
+            reply(AgentOutput(summary="Checked with AdMon.", findings=[]).model_dump_json()),
+        ]
+    )
+    answer = AdMonAnswer(
+        answer=f"{unit.id} is a rewarded unit, not an interstitial.",
+        verdict="false",
+        facts=[AccountFact(tool="get_ad_unit", object_id=unit.id, fact="format rewarded")],
+    )
+    admon = ScriptedModel(
+        [call("get_ad_unit", ad_unit_id=unit.id), reply(answer.model_dump_json())]
+    )
+
+    def build_with_model(
+        mode: AuditorMode, platforms: tuple[Platform, ...], reference: object
+    ) -> Agent[AuditContext]:
+        return build_audit_agent(mode, platforms, SNAPSHOT).clone(model=auditor)
+
+    monkeypatch.setattr(workflow, "build_audit_agent", build_with_model)
+    path = tmp_path / "board.jsonl"
+    with running_max_api(account, API_KEY) as url:
+        ctx = Context.create(Config(MAX_API_KEY=API_KEY))
+        try:
+            run = BoardRun(Board(path), url, admon)
+            report = asyncio.run(
+                workflow.audit_max_integration(root, ctx, SNAPSHOT, "platform", run)
+            )
+        finally:
+            ctx.shutdown()
+
+    assert report.summary == "Checked with AdMon."
+    messages = _lines(path)
+    assert [(m.sender, m.recipient, m.kind) for m in messages] == [
+        ("auditor", "all", "note"),
+        ("auditor", "admon", "claim"),
+        ("admon", "all", "note"),
+        ("admon", "auditor", "verdict"),
+    ]
+    note, verdict = messages[2], messages[3]
+    assert note.body.startswith("Looking up ad units in the MAX account")
+    assert note.waited_ms is not None
+    assert verdict.reply_to == "m2"
+    assert verdict.body.startswith("false: ")
+    assert verdict.refs[0].value == unit.id
+    # AdMon got the claim; the auditor got AdMon's verdict back from wait_for_reply
+    assert claim in json.dumps(admon.inputs[0])
+    assert "rewarded unit, not an interstitial" in json.dumps(auditor.inputs[3])
+    board_text = path.read_text()
+    assert FAKE_SDK_KEY not in board_text
+    assert API_KEY not in board_text

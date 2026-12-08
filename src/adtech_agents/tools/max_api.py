@@ -9,7 +9,7 @@ from __future__ import annotations
 import hmac
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import httpx
@@ -17,6 +17,9 @@ from agents import RunContextWrapper, function_tool
 
 from adtech_agents.rules import Platform
 from adtech_agents.tools.common import ToolError, tool_error
+
+if TYPE_CHECKING:
+    from adtech_agents.board import BoardSeat
 
 SDK_KEY_REDACTED = "<sdk key, redacted>"
 
@@ -30,6 +33,7 @@ class AdMonContext:
     max_api_url: str
     api_key: str = field(repr=False)
     timeout_seconds: float = 20.0
+    board_seat: BoardSeat | None = None
 
 
 class MaxApiUnavailable(ToolError):

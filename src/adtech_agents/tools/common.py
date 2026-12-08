@@ -6,11 +6,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agents import RunContextWrapper
 
 from adtech_agents.schemas import ProjectInfo
+
+if TYPE_CHECKING:
+    from adtech_agents.board import BoardSeat
 
 
 @dataclass
@@ -23,6 +26,10 @@ class AuditContext:
     projects: list[ProjectInfo]
     """
     What `inspect_app_project` returns: the inspected project of each platform being audited.
+    """
+    board_seat: BoardSeat | None = None
+    """
+    The auditor's seat on the message board, when the run has one.
     """
 
 

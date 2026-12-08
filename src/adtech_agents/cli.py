@@ -20,6 +20,7 @@ from dotenv import find_dotenv, load_dotenv
 from pydantic import ValidationError
 
 from adtech_agents.agents.max_audit_agent import AUDITOR_MODES
+from adtech_agents.board import Board
 from adtech_agents.chat_session import ChatSession
 from adtech_agents.config import Config
 from adtech_agents.context import Context
@@ -37,6 +38,7 @@ from adtech_agents.step_logger import PROGRESS_LOGGER
 from adtech_agents.tools.inspect_app_project import SDK_POD, UnsupportedProjectError
 from adtech_agents.workflows.ask_admon_workflow import ask_admon
 from adtech_agents.workflows.audit_max_integration_workflow import audit_max_integration
+from adtech_agents.workflows.board_workflow import BoardRun
 from adtech_agents.workflows.install_pods_workflow import install_pods
 from adtech_agents.workspace import WorkspaceError
 
@@ -85,12 +87,19 @@ def _run(args: argparse.Namespace, ctx: Context) -> int:
             asyncio.run(_chat(ctx))
             return 0
         case "audit":
+            board = None
+            if args.board is not None:
+                if not ctx.config.MAX_API_KEY:
+                    logging.error("MAX_API_KEY is not set: AdMon needs it on the message board.")
+                    return 2
+                board = BoardRun(Board(args.board), args.max_api, args.admon_model)
+                logging.info(f"Message board: {args.board} (run {board.board.run_id})")
             try:
                 reference_data = (
                     load_reference_data(args.reference_data) if args.reference_data else None
                 )
                 report = asyncio.run(
-                    audit_max_integration(args.repo, ctx, reference_data, args.auditor)
+                    audit_max_integration(args.repo, ctx, reference_data, args.auditor, board)
                 )
             except (UnsupportedProjectError, ReferenceDataError, OSError, ValidationError) as exc:
                 logging.error(f"Cannot audit: {exc}")
@@ -207,6 +216,14 @@ def build_parser() -> argparse.ArgumentParser:
         "newest versions and SKAdNetwork IDs.",
     )
     _add_auditor_argument(audit)
+    audit.add_argument(
+        "--board",
+        type=Path,
+        help="Share a message board (this JSONL file, appended to) with AdMon, which reads the "
+        "MAX account (needs MAX_API_KEY).",
+    )
+    audit.add_argument("--max-api", help="MAX API URL for AdMon (default MAX_API_URL).")
+    audit.add_argument("--admon-model", help="AdMon's model (default ADMON_MODEL, gpt-5-nano).")
 
     evaluate = subparser.add_parser("eval", help="Run every fixture eval case (calls the model).")
     _add_auditor_argument(evaluate)
