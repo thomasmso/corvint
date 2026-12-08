@@ -1,5 +1,5 @@
 """
-Fixture data: eval cases built on open-source apps pinned to a commit. The apps are never
-copied into this repository; `materialize` fetches the pinned commit once and builds each case
-in a temporary git worktree.
+Fixture data: eval cases built on open-source games pinned to a commit. The games are never
+copied into this repository; `gh_game_source_utils` fetches the pinned commit once and checks
+out each case in a temporary git worktree.
 """

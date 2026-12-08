@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 
 from tests.changes import ChangeFailed, Edit, WriteFile, apply_change
-from tests.real_world import materialize as materialize_module
+from tests.real_world import gh_game_source_utils as utils
 from tests.real_world.cases import CASES
-from tests.real_world.materialize import Case, MaterializeError, Upstream, materialize
+from tests.real_world.gh_game_source_utils import Case, CheckoutError, Upstream, checkout_case
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -22,7 +22,7 @@ def upstream(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Upstream:
     """
     A local "upstream" app with two commits; the cases pin the first one.
     """
-    monkeypatch.setattr(materialize_module, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(utils, "CACHE_DIR", tmp_path / "cache")
     origin = tmp_path / "acme" / "puzzle"
     origin.mkdir(parents=True)
     _git(origin, "init", "--quiet", "-b", "main")
@@ -49,7 +49,7 @@ ADS = WriteFile("android/Ads.java", "class Ads {}\n")
 
 def test_case_is_built_at_the_pinned_commit_and_removed(upstream: Upstream) -> None:
     case = Case("puzzle_sdk", upstream, "adds the SDK", [ADD_SDK, ADS])
-    with materialize(case) as root:
+    with checkout_case(case) as root:
         assert "applovin-sdk:13.7.0" in (root / "build.gradle").read_text()
         assert (root / "android" / "Ads.java").is_file()
     assert not root.exists()
@@ -57,14 +57,14 @@ def test_case_is_built_at_the_pinned_commit_and_removed(upstream: Upstream) -> N
 
 def test_kept_case_shows_every_change_in_git_diff(upstream: Upstream, tmp_path: Path) -> None:
     out = tmp_path / "inspect"
-    with materialize(Case("puzzle_sdk", upstream, "adds the SDK", [ADD_SDK, ADS]), out):
+    with checkout_case(Case("puzzle_sdk", upstream, "adds the SDK", [ADD_SDK, ADS]), out):
         pass
     diff = _git(out, "diff")
     assert '+    implementation "com.applovin:applovin-sdk:13.7.0"' in diff
     assert "+class Ads {}" in diff
     with (
-        pytest.raises(MaterializeError, match="not empty"),
-        materialize(Case("again", upstream, "", []), out),
+        pytest.raises(CheckoutError, match="not empty"),
+        checkout_case(Case("again", upstream, "", []), out),
     ):
         pass
 
@@ -74,7 +74,7 @@ def test_a_change_that_does_not_fit_removes_the_case(upstream: Upstream, tmp_pat
     stale = Edit("build.gradle", "implementation 'gdx'", "")
     with (
         pytest.raises(ChangeFailed, match="expected one"),
-        materialize(Case("stale", upstream, "", [stale]), out),
+        checkout_case(Case("stale", upstream, "", [stale]), out),
     ):
         pass
     assert not out.exists()
@@ -82,19 +82,19 @@ def test_a_change_that_does_not_fit_removes_the_case(upstream: Upstream, tmp_pat
 
 def test_the_upstream_is_fetched_once(upstream: Upstream) -> None:
     case = Case("base", upstream, "", [])
-    with materialize(case):
+    with checkout_case(case):
         pass
-    repo = materialize_module.CACHE_DIR / f"{upstream.cache_name}.git"
+    repo = utils.CACHE_DIR / f"{upstream.cache_name}.git"
     assert upstream.cache_name == "acme__puzzle"
     fetched = (repo / "shallow").read_text()
-    with materialize(case):
+    with checkout_case(case):
         pass
     assert (repo / "shallow").read_text() == fetched
 
 
 def test_commits_must_be_full_shas(upstream: Upstream) -> None:
     short = Upstream(url=upstream.url, commit=upstream.commit[:7])
-    with pytest.raises(MaterializeError, match="full SHA"), materialize(Case("x", short, "")):
+    with pytest.raises(CheckoutError, match="full SHA"), checkout_case(Case("x", short, "")):
         pass
 
 

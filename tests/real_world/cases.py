@@ -5,7 +5,7 @@ quote code from a GPL-licensed app go in a module of their own, under that app's
 
 from __future__ import annotations
 
-from tests.real_world.materialize import Case, Upstream
+from tests.real_world.gh_game_source_utils import Case, Upstream
 
 SHATTERED_PIXEL_DUNGEON = Upstream(
     url="https://github.com/00-Evan/shattered-pixel-dungeon",

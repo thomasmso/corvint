@@ -1,7 +1,7 @@
 """
-Build a real-world case as a directory: the upstream app at its pinned commit, with the case's
-changes applied in order. Used by the evals, by `python -m tests.real_world materialize` for
-inspection, and later by Harbor task images.
+Check out a real-world case as a directory: the game's GitHub repository at its pinned commit,
+with the case's changes applied in order. Used by the evals, by `python -m tests.real_world
+checkout` for inspection, and later by Harbor task images.
 """
 
 from __future__ import annotations
@@ -55,12 +55,12 @@ class Case:
     """
 
 
-class MaterializeError(Exception):
+class CheckoutError(Exception):
     pass
 
 
 @contextmanager
-def materialize(case: Case, out: Path | None = None) -> Iterator[Path]:
+def checkout_case(case: Case, out: Path | None = None) -> Iterator[Path]:
     """
     Yield a git worktree of the upstream commit with the case's changes applied. Without `out` it
     is a temporary directory, removed afterwards; with `out` it is kept for inspection (`git -C
@@ -74,7 +74,7 @@ def materialize(case: Case, out: Path | None = None) -> Iterator[Path]:
     else:
         target = out.resolve()
         if target.exists() and any(target.iterdir()):
-            raise MaterializeError(f"{target} exists and is not empty")
+            raise CheckoutError(f"{target} exists and is not empty")
     _git(repo, "worktree", "add", "--detach", str(target), case.upstream.commit)
     keep = False
     try:
@@ -96,7 +96,7 @@ def ensure_upstream(upstream: Upstream) -> Path:
     The cached bare repository for `upstream`, fetching the pinned commit if it is missing.
     """
     if not _COMMIT.fullmatch(upstream.commit):
-        raise MaterializeError(f"{upstream.url}: commit must be a full SHA, got {upstream.commit}")
+        raise CheckoutError(f"{upstream.url}: commit must be a full SHA, got {upstream.commit}")
     repo = CACHE_DIR / f"{upstream.cache_name}.git"
     if not repo.is_dir():
         repo.parent.mkdir(parents=True, exist_ok=True)
@@ -114,4 +114,4 @@ def ensure_upstream(upstream: Upstream) -> Path:
 def _git(cwd: Path, *args: str) -> None:
     result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
     if result.returncode != 0:
-        raise MaterializeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+        raise CheckoutError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
