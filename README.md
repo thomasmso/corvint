@@ -168,8 +168,10 @@ The grader is code, not an LLM judge (`src/adtech_agents/scoring.py`):
 
 [Harbor](https://harborframework.com) runs each case in its own Docker container, also for the
 real-world cases, which `adtech eval` does not run. Each case becomes a task: the app at `/app`,
-and a verifier that scores the report with the same grader and writes `reward` (1 when the case
-passes), `tp`, `fp` and `fn`. Corvint runs as an installed agent: Harbor installs this checkout
+and a verifier that scores the report with the same grader. It writes two rewards between 0 and 1:
+`reward`, the share of the case's findings that are right (hits / (hits + misses + false
+positives), 1 for a clean case reported clean), and `passed` (1 when the case passes). Harbor shows
+the mean of each over the trials. Corvint runs as an installed agent: Harbor installs this checkout
 into the container and runs `adtech audit` there with the saved reference data. Needs Docker.
 
 ```bash

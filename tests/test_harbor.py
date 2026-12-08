@@ -72,7 +72,7 @@ def test_export_writes_the_app_and_keeps_the_description_out_of_the_task(task: P
 
 def test_grade_rewards_the_oracle_solution(task: Path, tmp_path: Path) -> None:
     rewards = _grade(task, task / "solution/report.json", tmp_path / "out")
-    assert rewards == {"reward": 1.0, "tp": 1, "fp": 0, "fn": 0}
+    assert rewards == {"reward": 1.0, "passed": 1.0}
 
 
 def _scored_cases() -> list[ScoredCase]:
@@ -96,13 +96,22 @@ def test_oracle_report_passes_its_case(case: ScoredCase) -> None:
 def test_grade_rewards_a_matching_report(task: Path, tmp_path: Path) -> None:
     report = tmp_path / "report.json"
     report.write_text(json.dumps(REPORT))
-    assert _grade(task, report, tmp_path / "out") == {"reward": 1.0, "tp": 1, "fp": 0, "fn": 0}
+    assert _grade(task, report, tmp_path / "out") == {"reward": 1.0, "passed": 1.0}
 
 
 def test_grade_scores_a_missing_report_as_missing_every_finding(task: Path, tmp_path: Path) -> None:
     rewards = _grade(task, tmp_path / "missing.json", tmp_path / "out")
-    assert rewards == {"reward": 0.0, "tp": 0, "fp": 0, "fn": 1}
+    assert rewards == {"reward": 0.0, "passed": 0.0}
     assert "no valid report" in json.loads((tmp_path / "out/score.json").read_text())["error"]
+
+
+def test_grade_gives_partial_reward_for_a_hit_plus_a_false_positive(
+    task: Path, tmp_path: Path
+) -> None:
+    extra = {**REPORT["findings"][0], "rule_id": "MAX-INIT-MISSING", "subject": "ios"}
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({**REPORT, "findings": [*REPORT["findings"], extra]}))
+    assert _grade(task, report, tmp_path / "out") == {"reward": 0.5, "passed": 0.0}
 
 
 def test_agent_reads_token_counts_from_the_audit_log(tmp_path: Path) -> None:
