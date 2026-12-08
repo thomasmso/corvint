@@ -70,7 +70,7 @@ def build_ios_max_audit_agent() -> Agent[AuditContext]:
     """
     return Agent[AuditContext](
         name="iOS MAX Audit Agent",
-        instructions=INSTRUCTIONS.format(catalog=render_rule_catalog()),
+        instructions=INSTRUCTIONS.format(catalog=render_rule_catalog(("ios",))),
         tools=[inspect_app_project_tool, search_code_tool, read_file_lines_tool],
         output_type=AgentOutput,
         model_settings=get_default_model_settings().resolve(

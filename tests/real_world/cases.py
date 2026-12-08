@@ -80,7 +80,6 @@ SPD_TREE_HASHES = {
     "admob_app_id_missing": "119abda79c680e1dcad8209418d13e14dd5873d4",
     "ad_show_missing": "379d5ce9fdd34b56f63ec2d6cd35afe43726bf2c",
     "stale_activity": "5b16ef4ffdeb3c3654506e041580edea6e5eecd6",
-    "debug_in_release": "a9fdc523d4024ae644161d34f390c0bd1fc3fec3",
     "duplicate_ad_unit": "fad91f67462a02d53d31fe8b8523d2cad106e921",
 }
 
@@ -550,13 +549,6 @@ CASES = [
         "and shows ads in it, even after the launcher is recreated.",
         KEEPS_LAUNCHER,
         [_expect("MAX-STALE-ACTIVITY", [ADS])],
-    ),
-    _spd(
-        "debug_in_release",
-        "The Mediation Debugger opens in release builds too, for any app that starts the "
-        "exported launcher with applovin_debugger.",
-        [Edit(ADS, "if (BuildConfig.DEBUG && showDebugger) {", "if (showDebugger) {")],
-        [_expect("MAX-DEBUG-IN-RELEASE", [ADS, LAUNCHER])],
     ),
     _spd(
         "duplicate_ad_unit",

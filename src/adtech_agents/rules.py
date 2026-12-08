@@ -1,11 +1,18 @@
 """
-MAX integration rules. The agent prompt and the evaluator share these ids.
+MAX integration rules. The agent prompts and the evaluator share these ids.
+
+One catalog for both platforms: a rule has wording for each platform it applies to, naming that
+platform's APIs and files. Most rules apply to both.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Literal
+
+Platform = Literal["ios", "android"]
+PLATFORMS: tuple[Platform, ...] = ("ios", "android")
+PLATFORM_NAMES: dict[Platform, str] = {"ios": "iOS", "android": "Android"}
 
 RuleId = Literal[
     # AppLovin SDK integration
@@ -17,23 +24,20 @@ RuleId = Literal[
     "MAX-INIT-NOT-AT-LAUNCH",
     # Configuration
     "MAX-SKADNETWORK-MISSING",
+    "MAX-ADMOB-APP-ID-MISSING",
     # Ad load logic
     "MAX-NO-AD-FORMAT",
     "MAX-AD-LOAD-MISSING",
     "MAX-AD-DELEGATE-MISSING",
     "MAX-AD-RELOAD-MISSING",
     "MAX-LOAD-BEFORE-INIT",
+    "MAX-AD-SHOW-MISSING",
+    "MAX-DUPLICATE-AD-UNIT",
+    "MAX-STALE-ACTIVITY",
     # Networks
     "MAX-NETWORK-MISSING",
     # Privacy
     "MAX-CMP-MISSING",
-    # Only in the real-world cases so far; not in RULES until the Android auditor exists
-    # (MAX-DUPLICATE-AD-UNIT applies to iOS too)
-    "MAX-ADMOB-APP-ID-MISSING",
-    "MAX-AD-SHOW-MISSING",
-    "MAX-STALE-ACTIVITY",
-    "MAX-DEBUG-IN-RELEASE",
-    "MAX-DUPLICATE-AD-UNIT",
     # Anything else
     "MAX-OTHER",
 ]
@@ -41,159 +45,421 @@ Severity = Literal["info", "low", "medium", "high", "critical"]
 
 
 @dataclass(frozen=True)
-class Rule:
-    rule_id: RuleId
-    severity: Severity
+class RuleText:
     report_when: str
     do_not_report_when: str
     subject: str
 
 
+@dataclass(frozen=True)
+class Rule:
+    rule_id: RuleId
+    severity: Severity
+    title: str
+    """
+    A few words, for the baseline auditor, which gets no rule descriptions.
+    """
+    ios: RuleText | None
+    android: RuleText | None
+
+    def text(self, platform: Platform) -> RuleText | None:
+        return self.ios if platform == "ios" else self.android
+
+
+_AD_FORMAT_SUBJECT = (
+    "ad format: 'interstitial', 'rewarded', 'banner', 'mrec', 'app open' or 'native'"
+)
+
+_NOT_DETECTED = RuleText(
+    "No MAX dependency or SDK usage was found.",
+    "Any MAX dependency or SDK usage was found.",
+    "platform",
+)
+_DUPLICATE_AD_UNIT = RuleText(
+    "Two or more ad objects of the same format are created with the same ad unit ID (the same "
+    "literal, constant or build setting), so their loads overlap: MAX ignores a load for an ad "
+    "unit while another load of it is in progress.",
+    "Each ad unit ID has one ad object, which may be shown at several placements (showAd with a "
+    "placement name). Different settings that might hold the same value do not count.",
+    _AD_FORMAT_SUBJECT,
+)
+_OTHER = RuleText(
+    "A concrete MAX integration defect with direct evidence that no other rule covers.",
+    "Style, generic best practices, privacy/legal opinions, or anything without evidence.",
+    "short identifier",
+)
+
 RULES: tuple[Rule, ...] = (
     # --- AppLovin SDK integration ---
-    Rule(
-        "MAX-NOT-DETECTED",
-        "info",
-        "No MAX dependency or SDK usage was found.",
-        "Any MAX dependency or SDK usage was found.",
-        "platform",
-    ),
+    Rule("MAX-NOT-DETECTED", "info", "MAX not integrated", _NOT_DETECTED, _NOT_DETECTED),
     Rule(
         "MAX-SDK-OUTDATED",
         "medium",
-        "inspect_app_project reports allows_latest_version false for AppLovinSDK: its Podfile "
-        "constraint excludes latest_sdk_version.",
-        "allows_latest_version is true or null. Never judge versions yourself.",
-        "'AppLovinSDK'",
+        "AppLovin SDK older than the newest release",
+        RuleText(
+            "inspect_app_project reports allows_latest_version false for AppLovinSDK: its Podfile "
+            "constraint excludes latest_sdk_version.",
+            "allows_latest_version is true or null. Never judge versions yourself.",
+            "'AppLovinSDK'",
+        ),
+        RuleText(
+            "inspect_app_project reports allows_latest_version false for "
+            "com.applovin:applovin-sdk: its declared version (resolved_version when it is "
+            "declared through a variable) is older than latest_sdk_version.",
+            "allows_latest_version is true or null. Never judge versions yourself.",
+            "'applovin-sdk'",
+        ),
     ),
     Rule(
         "MAX-INIT-MISSING",
         "high",
-        "MAX pods are present but project source never initializes the SDK "
-        "(ALSdk.shared().initialize(with:...) in Swift, or the Objective-C equivalent).",
-        "An initialization call exists anywhere in project source.",
-        "'ios'",
+        "SDK never initialized",
+        RuleText(
+            "MAX pods are present but project source never initializes the SDK "
+            "(ALSdk.shared().initialize(with:...) in Swift, or the Objective-C equivalent).",
+            "An initialization call exists anywhere in project source.",
+            "'ios'",
+        ),
+        RuleText(
+            "MAX dependencies are present but project source never initializes the SDK "
+            "(AppLovinSdk.getInstance(context).initialize(...)).",
+            "An initialization call exists anywhere in project source.",
+            "'android'",
+        ),
     ),
     Rule(
         "MAX-MEDIATION-PROVIDER-MISSING",
         "medium",
-        "The ALSdkInitializationConfiguration builder never sets "
-        "builder.mediationProvider = ALMediationProviderMAX.",
-        "The builder sets it, or the SDK is never initialized (MAX-INIT-MISSING covers that).",
-        "'mediationProvider'",
+        "Mediation provider not set to MAX",
+        RuleText(
+            "The ALSdkInitializationConfiguration builder never sets "
+            "builder.mediationProvider = ALMediationProviderMAX.",
+            "The builder sets it, or the SDK is never initialized (MAX-INIT-MISSING covers that).",
+            "'mediationProvider'",
+        ),
+        RuleText(
+            "The AppLovinSdkInitializationConfiguration builder never calls "
+            "setMediationProvider(AppLovinMediationProvider.MAX).",
+            "The builder sets it, or the SDK is never initialized (MAX-INIT-MISSING covers that).",
+            "'mediationProvider'",
+        ),
     ),
     Rule(
         "MAX-SDK-KEY-MISSING",
         "high",
-        "Neither the ALSdkInitializationConfiguration (sdkKey: argument) nor Info.plist "
-        "(AppLovinSdkKey) provides a non-empty SDK key.",
-        "Either provides a non-empty key. If the key comes from somewhere you cannot read "
-        "(remote config, build settings), report with requires_manual_review instead.",
-        "'sdkKey'",
+        "No SDK key",
+        RuleText(
+            "Neither the ALSdkInitializationConfiguration (sdkKey: argument) nor Info.plist "
+            "(AppLovinSdkKey) provides a non-empty SDK key.",
+            "Either provides a non-empty key. If the key comes from somewhere you cannot read "
+            "(remote config, build settings), report with requires_manual_review instead.",
+            "'sdkKey'",
+        ),
+        RuleText(
+            "Neither AppLovinSdkInitializationConfiguration.builder(sdkKey) nor an "
+            "AndroidManifest.xml (applovin.sdk.key meta-data) provides a non-empty SDK key.",
+            "Either provides a non-empty key. If the key comes from somewhere you cannot read (a "
+            "BuildConfig field filled from a Gradle property, remote config), report with "
+            "requires_manual_review instead.",
+            "'sdkKey'",
+        ),
     ),
     Rule(
         "MAX-INIT-NOT-AT-LAUNCH",
         "medium",
-        "SDK initialization does not run at app launch: it is deferred to a screen, a button, "
-        "login, a timer or a remote config result instead of being reached from "
-        "application(_:didFinishLaunchingWithOptions:) or the SwiftUI App initializer.",
-        "Initialization is called from launch, directly or through helpers. Static analysis "
-        "only: never claim when it runs on a device.",
-        "method that initializes",
+        "SDK not initialized at launch",
+        RuleText(
+            "SDK initialization does not run at app launch: it is deferred to a screen, a button, "
+            "login, a timer or a remote config result instead of being reached from "
+            "application(_:didFinishLaunchingWithOptions:) or the SwiftUI App initializer.",
+            "Initialization is called from launch, directly or through helpers. Static analysis "
+            "only: never claim when it runs on a device.",
+            "method that initializes",
+        ),
+        RuleText(
+            "SDK initialization does not run at app launch: it is deferred to a screen, a button, "
+            "login, a timer or a remote config result instead of being reached from "
+            "Application.onCreate or the launcher Activity's onCreate.",
+            "Initialization is called from launch, directly or through helpers. Static analysis "
+            "only: never claim when it runs on a device.",
+            "method that initializes",
+        ),
     ),
     # --- Configuration ---
     Rule(
         "MAX-SKADNETWORK-MISSING",
         "high",
-        "The app's Info.plist has no SKAdNetworkItems, or inspect_app_project lists "
-        "missing_applovin_skadnetwork_ids for it.",
-        "No AppLovin SKAdNetwork IDs are missing. Info.plist files of test targets or "
-        "extensions do not count.",
-        "Info.plist path",
+        "AppLovin SKAdNetwork IDs missing",
+        RuleText(
+            "The app's Info.plist has no SKAdNetworkItems, or inspect_app_project lists "
+            "missing_applovin_skadnetwork_ids for it.",
+            "No AppLovin SKAdNetwork IDs are missing. Info.plist files of test targets or "
+            "extensions do not count.",
+            "Info.plist path",
+        ),
+        None,
+    ),
+    Rule(
+        "MAX-ADMOB-APP-ID-MISSING",
+        "high",
+        "AdMob app ID missing for the Google adapter",
+        RuleText(
+            "AppLovinMediationGoogleAdapter is in the Podfile but inspect_app_project reports "
+            "admob_app_id_present false for the app's Info.plist (no GADApplicationIdentifier): "
+            "the app crashes at launch.",
+            "The adapter is not declared, or GADApplicationIdentifier is set (any value).",
+            "Info.plist path",
+        ),
+        RuleText(
+            "com.applovin.mediation:google-adapter is a dependency but inspect_app_project reports "
+            "admob_app_id_present false for every AndroidManifest.xml (no "
+            "com.google.android.gms.ads.APPLICATION_ID meta-data): the app crashes at launch.",
+            "The adapter is not a dependency, or the meta-data is set (any value, including a "
+            "manifest placeholder).",
+            "AndroidManifest.xml path",
+        ),
     ),
     # --- Ad load logic ---
     Rule(
         "MAX-NO-AD-FORMAT",
         "high",
-        "MAX is integrated but no ad format is: no MAInterstitialAd, MARewardedAd, MAAdView, "
-        "MAAppOpenAd or MANativeAdLoader in project source.",
-        "At least one ad format class is used.",
-        "'ad formats'",
+        "No ad format used",
+        RuleText(
+            "MAX is integrated but no ad format is: no MAInterstitialAd, MARewardedAd, MAAdView, "
+            "MAAppOpenAd or MANativeAdLoader in project source.",
+            "At least one ad format class is used.",
+            "'ad formats'",
+        ),
+        RuleText(
+            "MAX is integrated but no ad format is: no MaxInterstitialAd, MaxRewardedAd, "
+            "MaxAdView, MaxAppOpenAd or MaxNativeAdLoader in project source.",
+            "At least one ad format class is used.",
+            "'ad formats'",
+        ),
     ),
     Rule(
         "MAX-AD-LOAD-MISSING",
         "high",
-        "An ad object is created but nothing outside its own delegate callbacks ever calls its "
-        "first load (load() in Swift, loadAd in Objective-C). Retries in didFailToLoadAd and "
-        "reloads in didHide or didFail(toDisplay:) only run after a load, so they do not count.",
-        "A first load is called from app code, e.g. from the initialization callback.",
-        "ad format: 'interstitial', 'rewarded', 'banner', 'mrec', 'app open' or 'native'",
+        "Ad never loaded",
+        RuleText(
+            "An ad object is created but nothing outside its own delegate callbacks ever calls its "
+            "first load (load() in Swift, loadAd in Objective-C). Retries in didFailToLoadAd and "
+            "reloads in didHide or didFail(toDisplay:) only run after a load, so they do not "
+            "count.",
+            "A first load is called from app code, e.g. from the initialization callback.",
+            _AD_FORMAT_SUBJECT,
+        ),
+        RuleText(
+            "An ad object is created but nothing outside its own listener callbacks ever calls its "
+            "first loadAd(). Retries in onAdLoadFailed and reloads in onAdHidden or "
+            "onAdDisplayFailed only run after a load, so they do not count.",
+            "A first load is called from app code, e.g. from the initialization callback.",
+            _AD_FORMAT_SUBJECT,
+        ),
     ),
     Rule(
         "MAX-AD-DELEGATE-MISSING",
         "high",
-        "An ad object never gets its delegate set (delegate = ... before loading).",
-        "The delegate is set on that object.",
-        "ad format: 'interstitial', 'rewarded', 'banner', 'mrec', 'app open' or 'native'",
+        "Ad delegate or listener never set",
+        RuleText(
+            "An ad object never gets its delegate set (delegate = ... before loading).",
+            "The delegate is set on that object.",
+            _AD_FORMAT_SUBJECT,
+        ),
+        RuleText(
+            "An ad object never gets its listener set (setListener(...) before loading).",
+            "The listener is set on that object.",
+            _AD_FORMAT_SUBJECT,
+        ),
     ),
     Rule(
         "MAX-AD-RELOAD-MISSING",
         "medium",
-        "A full-screen ad (interstitial, rewarded, app open) does not load again in one of: "
-        "didFailToLoadAd (retry, ideally with backoff), didFail(toDisplay:) or didHide. Report "
-        "one finding per format, naming the callbacks missing a reload.",
-        "Each of those callbacks reloads, directly or through a helper. Banners and MRECs "
-        "refresh automatically: never report them.",
-        "'<format>:<callbacks>', e.g. 'interstitial:didHide'",
+        "Full-screen ad not reloaded after a failure or after it is shown",
+        RuleText(
+            "A full-screen ad (interstitial, rewarded, app open) does not load again in one of: "
+            "didFailToLoadAd (retry, ideally with backoff), didFail(toDisplay:) or didHide. Report "
+            "one finding per format, naming the callbacks missing a reload.",
+            "Each of those callbacks reloads, directly or through a helper. Banners and MRECs "
+            "refresh automatically: never report them.",
+            "'<format>:<callbacks>', e.g. 'interstitial:didHide'",
+        ),
+        RuleText(
+            "A full-screen ad (interstitial, rewarded, app open) does not load again in one of: "
+            "onAdLoadFailed (retry, ideally with backoff), onAdDisplayFailed or onAdHidden. Report "
+            "one finding per format, naming the callbacks missing a reload.",
+            "Each of those callbacks reloads, directly or through a helper. Banners and MRECs "
+            "refresh automatically: never report them.",
+            "'<format>:<callbacks>', e.g. 'interstitial:onAdHidden'",
+        ),
     ),
     Rule(
         "MAX-LOAD-BEFORE-INIT",
         "medium",
-        "An ad load or show call is reachable before the SDK initialization callback fires.",
-        "Loads happen only from the initialization callback or code that runs after it, or the "
-        "call goes through an ad object that only exists after initialization (e.g. created in "
-        "the callback and reached through an optional, so the call does nothing before).",
-        "ad format or method name",
+        "Ad loaded before the SDK is initialized",
+        RuleText(
+            "An ad load or show call is reachable before the SDK initialization callback fires.",
+            "Loads happen only from the initialization callback or code that runs after it, or the "
+            "call goes through an ad object that only exists after initialization (e.g. created in "
+            "the callback and reached through an optional, so the call does nothing before).",
+            "ad format or method name",
+        ),
+        RuleText(
+            "An ad load or show call is reachable before the SDK initialization callback fires.",
+            "Loads happen only from the initialization callback or code that runs after it, or the "
+            "call goes through an ad object that only exists after initialization (e.g. created in "
+            "the callback, behind a null check, so the call does nothing before).",
+            "ad format or method name",
+        ),
+    ),
+    Rule(
+        "MAX-AD-SHOW-MISSING",
+        "high",
+        "Ad loaded but never shown",
+        RuleText(
+            "A full-screen ad (interstitial, rewarded, app open) is loaded but app code never "
+            "shows it: showAd is never called, or only "
+            "from code that nothing calls.",
+            "showAd is reachable from app code, e.g. a game event or a screen transition. "
+            "Banners and MRECs show without showAd: never report them.",
+            _AD_FORMAT_SUBJECT,
+        ),
+        RuleText(
+            "A full-screen ad (interstitial, rewarded, app open) is loaded but app code never "
+            "shows it: showAd is never called, or only "
+            "from code that nothing calls (e.g. an ads service that is never registered with the "
+            "code that decides when to show it).",
+            "showAd is reachable from app code, e.g. a game event or a screen transition. "
+            "Banners and MRECs show without showAd: never report them.",
+            _AD_FORMAT_SUBJECT,
+        ),
+    ),
+    Rule(
+        "MAX-DUPLICATE-AD-UNIT",
+        "medium",
+        "Several ad objects on one ad unit ID",
+        _DUPLICATE_AD_UNIT,
+        _DUPLICATE_AD_UNIT,
+    ),
+    Rule(
+        "MAX-STALE-ACTIVITY",
+        "medium",
+        "Ads shown in an Activity that may be gone",
+        None,
+        RuleText(
+            "An object that outlives Activities (a singleton, a static field, an "
+            "Application-scoped service) keeps an Activity it was given earlier and passes it to "
+            "showAd, so ads show in, and keep alive, an Activity that may have been destroyed "
+            "(e.g. after a rotation or when the launcher is recreated).",
+            "The Activity is looked up when showing (e.g. the current foreground Activity), or the "
+            "object holding it lives no longer than that Activity.",
+            "'activity'",
+        ),
     ),
     # --- Networks ---
     Rule(
         "MAX-NETWORK-MISSING",
         "medium",
-        "The Podfile lacks a baseline mediation adapter: AppLovinMediationGoogleAdapter "
-        "(Google AdMob) or AppLovinMediationUnityAdsAdapter (Unity Ads). One finding per "
-        "missing adapter.",
-        "Both adapters are declared. Never claim revenue impact.",
-        "'Google' or 'UnityAds'",
+        "Baseline mediation adapter missing",
+        RuleText(
+            "The Podfile lacks a baseline mediation adapter: AppLovinMediationGoogleAdapter "
+            "(Google AdMob) or AppLovinMediationUnityAdsAdapter (Unity Ads). One finding per "
+            "missing adapter.",
+            "Both adapters are declared. Never claim revenue impact.",
+            "'Google' or 'UnityAds'",
+        ),
+        RuleText(
+            "The Gradle dependencies lack a baseline mediation adapter: "
+            "com.applovin.mediation:google-adapter (Google AdMob) or "
+            "com.applovin.mediation:unityads-adapter (Unity Ads). One finding per missing adapter.",
+            "Both adapters are declared. Never claim revenue impact.",
+            "'Google' or 'UnityAds'",
+        ),
     ),
     # --- Privacy ---
     Rule(
         "MAX-CMP-MISSING",
         "medium",
-        "No consent flow shows the ATT prompt: AppLovin's Terms and Privacy Policy flow is not "
-        "enabled (termsAndPrivacyPolicyFlowSettings.isEnabled in code, or ConsentFlowEnabled in "
-        "AppLovin-Settings.plist) and there is no other CMP (e.g. Google UMP: "
-        "UMPConsentInformation) or ATTrackingManager.requestTrackingAuthorization call. Also "
-        "report when such a flow exists but the app's Info.plist lacks "
-        "NSUserTrackingUsageDescription.",
-        "A flow is present and NSUserTrackingUsageDescription is set. Do not give legal opinions.",
-        "'consent flow' or 'NSUserTrackingUsageDescription'",
+        "No consent flow",
+        RuleText(
+            "No consent flow shows the ATT prompt: AppLovin's Terms and Privacy Policy flow is not "
+            "enabled (termsAndPrivacyPolicyFlowSettings.isEnabled in code, or ConsentFlowEnabled "
+            "in AppLovin-Settings.plist) and there is no other CMP (e.g. Google UMP: "
+            "UMPConsentInformation) or ATTrackingManager.requestTrackingAuthorization call. Also "
+            "report when such a flow exists but the app's Info.plist lacks "
+            "NSUserTrackingUsageDescription.",
+            "A flow is present and NSUserTrackingUsageDescription is set. Do not give legal "
+            "opinions.",
+            "'consent flow' or 'NSUserTrackingUsageDescription'",
+        ),
+        RuleText(
+            "No consent flow: AppLovin's Terms and Privacy Policy flow is not enabled "
+            "(getTermsAndPrivacyPolicyFlowSettings().setEnabled(true) before initialization) and "
+            "there is no other CMP (e.g. Google UMP: UserMessagingPlatform). A CMP dependency "
+            "that is never called does not count.",
+            "A flow is present. Do not give legal opinions.",
+            "'consent flow'",
+        ),
     ),
     # --- Anything else ---
-    Rule(
-        "MAX-OTHER",
-        "low",
-        "A concrete MAX integration defect with direct evidence that no other rule covers.",
-        "Style, generic best practices, privacy/legal opinions, or anything without evidence.",
-        "short identifier",
-    ),
+    Rule("MAX-OTHER", "low", "Other MAX defect", _OTHER, _OTHER),
 )
 
 
-def render_rule_catalog() -> str:
-    return "\n".join(
-        f"- {rule.rule_id} (default severity {rule.severity})\n"
-        f"  Report when: {rule.report_when}\n"
-        f"  Do not report when: {rule.do_not_report_when}\n"
-        f"  subject: {rule.subject}"
-        for rule in RULES
+def render_rule_catalog(platforms: tuple[Platform, ...]) -> str:
+    """
+    The catalog for one platform, or for several with each rule's wording per platform.
+    """
+    if len(platforms) == 1:
+        [platform] = platforms
+        return "\n".join(
+            _render_text(f"- {rule.rule_id} (default severity {rule.severity})", text, "  ")
+            for rule in RULES
+            if (text := rule.text(platform)) is not None
+        )
+    entries = []
+    for rule in RULES:
+        texts = [(p, t) for p in platforms if (t := rule.text(p)) is not None]
+        if not texts:
+            continue
+        header = f"- {rule.rule_id} (default severity {rule.severity})"
+        if len(texts) == 1:
+            platform, text = texts[0]
+            entries.append(_render_text(f"{header}, {PLATFORM_NAMES[platform]} only", text, "  "))
+        elif all(t == texts[0][1] for _, t in texts):
+            entries.append(_render_text(header, texts[0][1], "  "))
+        else:
+            parts = [header] + [
+                _render_text(f"  {PLATFORM_NAMES[p]}:", t, "    ") for p, t in texts
+            ]
+            entries.append("\n".join(parts))
+    return "\n".join(entries)
+
+
+def render_rule_ids(platforms: tuple[Platform, ...]) -> str:
+    """
+    Each rule id with its title and subject format, without saying when to report it.
+    """
+    lines = []
+    for rule in RULES:
+        texts = [(p, t) for p in platforms if (t := rule.text(p)) is not None]
+        if not texts:
+            continue
+        # Without examples, which name platform APIs (e.g. 'interstitial:didHide')
+        subjects = {p: t.subject.split(", e.g.")[0] for p, t in texts}
+        if len(set(subjects.values())) == 1:
+            subject = next(iter(subjects.values()))
+        else:
+            subject = " or ".join(f"{s} ({PLATFORM_NAMES[p]})" for p, s in subjects.items())
+        only = f", {PLATFORM_NAMES[texts[0][0]]} only" if len(texts) < len(platforms) else ""
+        lines.append(f"- {rule.rule_id}: {rule.title}{only}. subject: {subject}")
+    return "\n".join(lines)
+
+
+def _render_text(header: str, text: RuleText, indent: str) -> str:
+    return (
+        f"{header}\n"
+        f"{indent}Report when: {text.report_when}\n"
+        f"{indent}Do not report when: {text.do_not_report_when}\n"
+        f"{indent}subject: {text.subject}"
     )
