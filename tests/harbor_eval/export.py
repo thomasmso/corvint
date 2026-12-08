@@ -1,15 +1,17 @@
 """
-Write each eval case as a Harbor task directory:
+Write each eval case as a Harbor task directory: a copy of `task_template/`, plus the case.
 
     <case_id>/
-      task.toml
-      instruction.md          what to audit and where to write the report
-      environment/Dockerfile  the app at /app, plus pydantic for the verifier
+      task.toml               (template) case id and suite filled in
+      instruction.md          (template) rule ids and report schema filled in
+      environment/Dockerfile  (template) the app at /app, plus pydantic for the verifier
       environment/app/        the fixture, or the real-world case checked out (without .git)
-      tests/test.sh           runs grade.py
+      tests/test.sh           (template) runs grade.py
+      tests/grade.py          (template) the verifier
+      tests/adtech_agents/    the scoring code grade.py imports, copied from src/
       tests/case.json         expected and acceptable findings, no description
-      tests/grade.py, tests/adtech_agents/  the grader and the scoring code it imports
-      solution/solve.sh       writes solution/report.json, the expected findings as a report
+      solution/solve.sh       (template) copies solution/report.json into place
+      solution/report.json    the expected findings as a report
 
 The agent sees only /app and the instruction; Harbor copies tests/ in after the agent ran.
 `harbor run -a oracle` runs solve.sh instead of an agent and must score 1 on every task.
@@ -37,55 +39,9 @@ SUITES: tuple[Suite, ...] = ("fixtures", "real-world")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_SUITE = REPO_ROOT / "tests/evals/cases.jsonl"
 SCORING_MODULES = ("rules.py", "schemas.py", "scoring.py")
-
-INSTRUCTION = """\
-Audit the AppLovin MAX integration of the app in `/app`. Do not change any file in `/app`.
-
-Report each problem as one finding with one of these rule ids:
-
-{rule_ids}
-
-Write the report as JSON to `/logs/agent/report.json`, matching this JSON schema. Evidence file
-paths are relative to `/app`.
-
-```json
-{schema}
-```
-"""
-
-DOCKERFILE = """\
-FROM python:3.12-slim
-RUN pip install --no-cache-dir pydantic=={pydantic}
-COPY app/ /app/
-WORKDIR /app
-"""
-
-TEST_SH = """\
-#!/bin/bash
-PYTHONPATH=/tests python3 /tests/grade.py
-"""
-
-SOLVE_SH = """\
-#!/bin/bash
-mkdir -p /logs/agent && cp /solution/report.json /logs/agent/report.json
-"""
-
-TASK_TOML = """\
-schema_version = "1.4"
-
-[metadata]
-case_id = "{case_id}"
-suite = "{suite}"
-
-[agent]
-timeout_sec = 900.0
-
-[verifier]
-timeout_sec = 120.0
-
-[environment]
-build_timeout_sec = 600.0
-"""
+TEMPLATE = Path(__file__).with_name("task_template")
+# Template files with `{placeholders}`; the others are copied as they are.
+FILLED = ("task.toml", "instruction.md", "environment/Dockerfile")
 
 
 def export_suite(suite: Suite, out: Path, case_ids: list[str] | None = None) -> list[Path]:
@@ -104,34 +60,26 @@ def export_suite(suite: Suite, out: Path, case_ids: list[str] | None = None) -> 
 
 
 def write_task(task: Path, case: ScoredCase, app: Path, suite: Suite) -> None:
-    environment = task / "environment"
-    tests = task / "tests"
-    shutil.copytree(app, environment / "app", ignore=shutil.ignore_patterns(".git"))
-    (task / "task.toml").write_text(TASK_TOML.format(case_id=case.case_id, suite=suite))
-    (task / "instruction.md").write_text(
-        INSTRUCTION.format(
-            rule_ids=render_rule_ids(PLATFORMS),
-            schema=json.dumps(AgentOutput.model_json_schema(), indent=2),
-        )
-    )
-    (environment / "Dockerfile").write_text(DOCKERFILE.format(pydantic=version("pydantic")))
-    tests.mkdir()
-    (tests / "case.json").write_text(case.model_dump_json(indent=2) + "\n")
-    test_sh = tests / "test.sh"
-    test_sh.write_text(TEST_SH)
-    test_sh.chmod(0o755)
-    shutil.copy(Path(__file__).with_name("grade.py"), tests / "grade.py")
-    solution = task / "solution"
-    solution.mkdir()
-    (solution / "report.json").write_text(oracle_report(case).model_dump_json(indent=2) + "\n")
-    solve_sh = solution / "solve.sh"
-    solve_sh.write_text(SOLVE_SH)
-    solve_sh.chmod(0o755)
-    package = tests / "adtech_agents"
+    shutil.copytree(TEMPLATE, task, ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+    fill = {
+        "case_id": case.case_id,
+        "suite": suite,
+        "rule_ids": render_rule_ids(PLATFORMS),
+        "schema": json.dumps(AgentOutput.model_json_schema(), indent=2),
+        "pydantic": version("pydantic"),
+    }
+    for name in FILLED:
+        path = task / name
+        path.write_text(path.read_text(encoding="utf-8").format(**fill), encoding="utf-8")
+    shutil.copytree(app, task / "environment/app", ignore=shutil.ignore_patterns(".git"))
+    (task / "tests/case.json").write_text(case.model_dump_json(indent=2) + "\n")
+    package = task / "tests/adtech_agents"
     package.mkdir()
     (package / "__init__.py").write_text("")
     for module in SCORING_MODULES:
         shutil.copy(REPO_ROOT / "src/adtech_agents" / module, package / module)
+    report = oracle_report(case).model_dump_json(indent=2)
+    (task / "solution/report.json").write_text(report + "\n")
 
 
 def oracle_report(case: ScoredCase) -> AgentOutput:

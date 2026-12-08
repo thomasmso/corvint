@@ -307,7 +307,8 @@ tests/
                              uv run python -m tests.real_world list | checkout <case> --out <dir>
   real_world/games.toml      each game's upstream, fork, commits and build command; the MAX app IDs
   evals/                     cases.jsonl, reference_data.json, ablation.md
-  harbor_eval/               Harbor task export, verifier (grade.py) and installed agent
+  harbor_eval/               Harbor task export and installed agent; task_template/ holds each
+                             task's test.sh, grade.py (verifier), solve.sh (oracle), Dockerfile
 games/                       the forks as git submodules, at the commits in games.toml
                              (optional: git submodule update --init; the cases fetch on their own)
 ```

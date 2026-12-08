@@ -1,8 +1,8 @@
 """
 Harbor verifier: score the agent's report against the case and write the rewards.
 
-Copied into each task's `tests/` with the scoring modules it imports, and run in the task container
-after the agent, without the agent installed. `reward` is 1 when the case passes (no misses, no
+Run by test.sh in the task container after the agent, without the agent installed; the export
+puts the scoring modules it imports next to it. `reward` is 1 when the case passes (no misses, no
 false positives); `score.json` lists the misses and false positives.
 """
 
