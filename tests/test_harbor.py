@@ -130,6 +130,20 @@ def test_agent_reads_token_counts_from_the_audit_log(tmp_path: Path) -> None:
     assert (context.n_input_tokens, context.n_output_tokens) == (350, 37)
 
 
+def test_agent_records_the_model_with_and_without_m(tmp_path: Path) -> None:
+    pytest.importorskip("harbor")
+    from agents.models.default_models import get_default_model
+
+    from tests.harbor_eval.agent import CorvintAgent
+
+    default = CorvintAgent(logs_dir=tmp_path).to_agent_info().model_info
+    assert default is not None
+    assert (default.provider, default.name) == ("openai", get_default_model())
+    chosen = CorvintAgent(logs_dir=tmp_path, model_name="openai/gpt-x").to_agent_info().model_info
+    assert chosen is not None
+    assert chosen.name == "gpt-x"
+
+
 def test_agent_rejects_an_unknown_auditor(tmp_path: Path) -> None:
     pytest.importorskip("harbor")
     from tests.harbor_eval.agent import CorvintAgent

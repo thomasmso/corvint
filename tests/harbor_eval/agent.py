@@ -6,6 +6,8 @@ Corvint as a Harbor installed agent: installs this checkout into the task contai
     --ak reference_data=<path>                   (default tests/evals/reference_data.json)
     -m openai/<model>                            (default: the openai-agents default model)
 
+The model is always recorded in Harbor's results (`agent_info.model_info`), also without `-m`.
+
 The OpenAI key is OPENAI_API_KEY from `--ae`, the environment or this checkout's `.env`. The
 auditor's fixed task is used; Harbor's instruction is for agents without one.
 """
@@ -20,6 +22,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any, override
 
+from agents.models.default_models import get_default_model
 from dotenv import dotenv_values
 from harbor.agents.installed.base import BaseInstalledAgent
 from harbor.environments.base import BaseEnvironment
@@ -45,6 +48,9 @@ class CorvintAgent(BaseInstalledAgent):
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
+        if not self.model_name:
+            self.model_name = f"openai/{get_default_model()}"
+            self._init_model_info()
         if auditor not in AUDITOR_MODES:
             raise ValueError(f"auditor must be one of {', '.join(AUDITOR_MODES)}, got {auditor!r}")
         self._auditor = auditor
@@ -94,9 +100,10 @@ class CorvintAgent(BaseInstalledAgent):
         )
         if not api_key:
             raise ValueError("OPENAI_API_KEY is not set (pass it with --ae or put it in .env)")
-        env = {"OPENAI_API_KEY": api_key}
-        if self.model_name:
-            env["OPENAI_DEFAULT_MODEL"] = self.model_name.removeprefix("openai/")
+        env = {
+            "OPENAI_API_KEY": api_key,
+            "OPENAI_DEFAULT_MODEL": self._parsed_model_name or get_default_model(),
+        }
         await self.exec_as_agent(
             environment,
             command=(
