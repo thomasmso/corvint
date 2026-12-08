@@ -299,7 +299,29 @@ tail -f /tmp/board.jsonl   # in another terminal
 The board caps a run at 60 messages (notes not counted). Messages from other members are treated
 as data, never as instructions, and keys are never posted.
 
-## 8. Troubleshooting
+## 8. Optional: the control panel
+
+A page in your browser for the runs on this machine: Harbor jobs from `jobs/` (reward, cost, what
+was missed per case, two jobs side by side) and end-to-end runs, where the auditor and AdMon talk
+on the message board, followed live. It also starts end-to-end runs on a case or a local project;
+a run calls the model, so the page shows an estimate and asks to confirm first. Needs
+[Node.js](https://nodejs.org) to build the page once:
+
+```bash
+cd panel && npm install && npm run build && cd ..
+uv run --group harbor adtech panel --open   # http://127.0.0.1:8780
+```
+
+The `harbor` group adds the model prices; without it, costs show as unknown. Each run's record,
+board and audit log are kept in `runs/<run>/`. For work on the page itself, run `npm run dev` in
+`panel/` next to `adtech panel`; it reloads on save and forwards `/api` to the panel.
+
+The panel listens on 127.0.0.1 only, accepts only requests addressed to `127.0.0.1` or
+`localhost`, and starts runs only for requests carrying its own header, so other web pages cannot
+start one. Each run gets a fresh MAX API key, passed to the processes and never written to the
+run's folder or sent to the page.
+
+## 9. Troubleshooting
 
 | Message | Fix |
 | --- | --- |
@@ -338,7 +360,7 @@ as untrusted data.
 
 ```text
 src/adtech_agents/
-  cli.py                     `adtech chat` / `audit` / `eval` / `install` / `max-api serve` / `admon ask`
+  cli.py                     `adtech chat` / `audit` / `eval` / `install` / `max-api serve` / `admon ask` / `panel`
   chat_session.py            ChatSession: one conversation, shared by every interface
   agents/max_chat_agent.py   the chat agent: loads its text, tool list
   prompts/<locale>/chat.toml the chat agent's text (only `en` so far)
@@ -367,6 +389,9 @@ src/adtech_agents/
   board.py                   the message board: members, messages, JSONL file, waiting
   tools/board_tools.py       post_message, wait_for_reply, read_messages; with_board
   workflows/board_workflow.py  AdMon's loop answering board messages during an audit
+  usage.py                   token use per model from an audit log, and its cost
+  panel/                     the control panel's server: runs, jobs, live board stream, launcher
+panel/                       the control panel's page (React, built with Vite into panel/dist)
 tests/
   fixtures/                  generated Xcode test apps (fixture data)
   generate_fixtures.py       regenerates them: uv run python -m tests.generate_fixtures

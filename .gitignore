@@ -13,6 +13,10 @@ eval-results/
 harbor-tasks/
 jobs/
 
+# Control panel: its runs and the page's packages
+runs/
+node_modules/
+
 # Local configuration and secrets
 .env
 .env.*

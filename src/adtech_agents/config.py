@@ -95,6 +95,18 @@ class Config:
     # One JSON file per run (git-ignored: reports quote fixture code).
     EVAL_RESULTS_DIR: Path = Path("eval-results")
 
+    # --- Control panel (`adtech panel`, run from the repository root) ---
+    PANEL_HOST: str = "127.0.0.1"
+    PANEL_PORT: int = 8780
+    # The built page (`cd panel && npm run build`)
+    PANEL_DIST: Path = Path("panel/dist")
+    # One folder per run started from the panel (git-ignored)
+    PANEL_RUNS_DIR: Path = Path("runs")
+    # Harbor's job folders, listed next to the panel's runs
+    HARBOR_JOBS_DIR: Path = Path("jobs")
+    # Setup steps of a run (case checkout, account file, mock MAX API start-up)
+    PANEL_SETUP_TIMEOUT_SECONDS: float = 120.0
+
     # --- Parallelism ---
     THREAD_POOL_SIZE: int = 8
 

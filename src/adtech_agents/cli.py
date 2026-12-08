@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import logging
 import sys
+import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from adtech_agents.evals import render_scores, run_suite, save_results
 from adtech_agents.github_app import GitHubError
 from adtech_agents.max_api.schemas import MaxAccount
 from adtech_agents.max_api.server import make_server
+from adtech_agents.panel.server import make_panel_server
 from adtech_agents.project_changes import ChangeError
 from adtech_agents.reference_data import (
     ADAPTER_PODS,
@@ -134,6 +136,8 @@ def _run(args: argparse.Namespace, ctx: Context) -> int:
             return 0
         case "max-api":
             return _serve_max_api(args, ctx.config)
+        case "panel":
+            return _serve_panel(args, ctx.config)
         case "admon":
             if not ctx.config.MAX_API_KEY:
                 logging.error("MAX_API_KEY is not set: AdMon sends it with every MAX API request.")
@@ -168,6 +172,28 @@ def _serve_max_api(args: argparse.Namespace, config: Config) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        server.server_close()
+    return 0
+
+
+def _serve_panel(args: argparse.Namespace, config: Config) -> int:
+    try:
+        server = make_panel_server(config, args.port)
+    except OSError as exc:
+        logging.error(f"Cannot start the panel: {exc}")
+        return 1
+    url = f"http://127.0.0.1:{server.port}"
+    logging.info(f"Control panel at {url}")
+    if not (config.PANEL_DIST / "index.html").is_file():
+        logging.warning("The page is not built yet: cd panel && npm install && npm run build")
+    if args.open:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.launcher.stop_all()
         server.server_close()
     return 0
 
@@ -254,6 +280,14 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         help=f"Wait per request (default {Config.MAX_API_LATENCY_SECONDS * 1000:g}).",
     )
+
+    panel = subparser.add_parser(
+        "panel",
+        help="The internal control panel: start end-to-end runs, watch them live, browse Harbor "
+        "jobs (run from the repository root).",
+    )
+    panel.add_argument("--port", type=int, default=Config.PANEL_PORT)
+    panel.add_argument("--open", action="store_true", help="Open it in the browser.")
 
     admon = subparser.add_parser("admon", help="AdMon, which reads the MAX account.")
     admon_commands = admon.add_subparsers(dest="admon_command", required=True)

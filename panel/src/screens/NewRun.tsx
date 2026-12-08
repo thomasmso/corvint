@@ -1,0 +1,184 @@
+import { useEffect, useState } from "react";
+import { api, type Options, type RunSettings } from "../api";
+import { go } from "../App";
+import { Callout, Loading, Stat } from "../components";
+import { money } from "../format";
+
+const DEFAULT = "";
+
+export default function NewRun() {
+  const [options, setOptions] = useState<Options | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [source, setSource] = useState<"case" | "repo">("case");
+  const [caseId, setCaseId] = useState("spd_android_max_clean");
+  const [repo, setRepo] = useState("");
+  const [auditor, setAuditor] = useState("platform");
+  const [auditorModel, setAuditorModel] = useState(DEFAULT);
+  const [board, setBoard] = useState(true);
+  const [admonModel, setAdmonModel] = useState(DEFAULT);
+  const [latencyMs, setLatencyMs] = useState(5000);
+  const [confirming, setConfirming] = useState(false);
+  const [starting, setStarting] = useState(false);
+
+  useEffect(() => {
+    api.options().then(setOptions, (e: Error) => setError(e.message));
+  }, []);
+
+  if (!options) return <Loading error={error} />;
+
+  const auditorResolved = auditorModel || options.default_model;
+  const admonResolved = admonModel || options.admon_model;
+  const auditCost = options.cost_per_audit[auditorResolved];
+  const estimate = auditCost === undefined ? null : auditCost;
+  const settings: RunSettings = {
+    case_id: source === "case" ? caseId : null,
+    repo: source === "repo" ? repo.trim() : null,
+    auditor,
+    auditor_model: auditorModel || null,
+    board,
+    admon_model: board ? admonModel || null : null,
+    latency_ms: latencyMs,
+  };
+
+  const start = () => {
+    setStarting(true);
+    setError(null);
+    api.start(settings).then(
+      (record) => go("run", record.id),
+      (e: Error) => {
+        setError(e.message);
+        setStarting(false);
+        setConfirming(false);
+      },
+    );
+  };
+
+  const modelSelect = (value: string, onChange: (v: string) => void, fallback: string) => (
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value={DEFAULT}>Default ({fallback})</option>
+      {options.models
+        .filter((m) => m !== fallback)
+        .map((m) => (
+          <option key={m} value={m}>
+            {m}
+          </option>
+        ))}
+    </select>
+  );
+
+  return (
+    <div className="grid-detail">
+      <div className="stack" style={{ gap: 16, maxWidth: 640 }}>
+        <div className="row">
+          <h2>New end-to-end run</h2>
+          <span className="pill" title="Starting Harbor suites from the panel comes next">
+            eval suites: next step
+          </span>
+        </div>
+        <div className="row">
+          <label className="check">
+            <input type="radio" checked={source === "case"} onChange={() => setSource("case")} /> Real-world case
+          </label>
+          <label className="check">
+            <input type="radio" checked={source === "repo"} onChange={() => setSource("repo")} /> Local project
+          </label>
+        </div>
+        {source === "case" ? (
+          <label className="field">
+            Case
+            <select value={caseId} onChange={(e) => setCaseId(e.target.value)}>
+              {options.cases.map((c) => (
+                <option key={c.case_id} value={c.case_id}>
+                  {c.case_id}
+                </option>
+              ))}
+            </select>
+            <span className="muted">{options.cases.find((c) => c.case_id === caseId)?.description}</span>
+          </label>
+        ) : (
+          <label className="field">
+            Project directory (absolute path; audited read-only)
+            <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="/Users/you/Projects/MyGame" />
+          </label>
+        )}
+        <div className="grid-2">
+          <label className="field">
+            Auditor model
+            {modelSelect(auditorModel, setAuditorModel, options.default_model)}
+          </label>
+          <label className="field">
+            Auditor mode
+            <select value={auditor} onChange={(e) => setAuditor(e.target.value)}>
+              {options.auditors.map((a) => (
+                <option key={a}>{a}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={board} onChange={() => setBoard(!board)} />
+          Message board with AdMon (starts the mock MAX API for this run)
+        </label>
+        {board && (
+          <div className="grid-2">
+            <label className="field">
+              AdMon model
+              {modelSelect(admonModel, setAdmonModel, options.admon_model)}
+            </label>
+            <label className="field">
+              MAX API latency per request (ms)
+              <input
+                type="number"
+                min={0}
+                max={60000}
+                step={500}
+                value={latencyMs}
+                onChange={(e) => setLatencyMs(Number(e.target.value))}
+              />
+            </label>
+          </div>
+        )}
+        <div className="row">
+          <button className="primary" disabled={starting || (source === "repo" && !repo.trim())} onClick={() => setConfirming(true)}>
+            Start
+          </button>
+        </div>
+        {error && <Callout tone="bad" title="Could not start">{error}</Callout>}
+      </div>
+      <div className="stack side" style={{ gap: 14 }}>
+        <Stat
+          value={estimate === null ? "unknown" : `≈ ${money(estimate)}`}
+          label={
+            estimate === null
+              ? `No measured runs with ${auditorResolved} yet`
+              : `Estimated, from past audits with ${auditorResolved}${board ? ` (plus AdMon on ${admonResolved})` : ""}`
+          }
+        />
+        {confirming ? (
+          <Callout tone="warn" title="This run calls OpenAI with your key">
+            <div className="stack" style={{ gap: 10 }}>
+              <span>
+                {estimate === null ? "The cost is not known yet for this model." : `About ${money(estimate)}.`} It runs{" "}
+                {source === "case" ? caseId : repo} with {auditorResolved}
+                {board ? ` and AdMon on ${admonResolved}` : ""}.
+              </span>
+              <div className="row">
+                <button className="primary" disabled={starting} onClick={start}>
+                  {starting ? "Starting…" : "Confirm and start"}
+                </button>
+                <button className="ghost" onClick={() => setConfirming(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </Callout>
+        ) : (
+          <span className="small muted">
+            Start asks for confirmation first. The server builds every command from these fields, and keys never reach
+            this page.
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}

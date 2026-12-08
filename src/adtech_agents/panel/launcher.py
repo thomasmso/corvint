@@ -1,0 +1,257 @@
+"""
+Starts and stops the panel's end-to-end runs. Each run is a thread that runs fixed commands
+(argument lists built from `RunSettings`, never a shell):
+
+1. `python -m tests.real_world checkout` the case into a temporary directory (case runs only);
+2. with the board, `python -m tests.real_world max-account` and `adtech max-api serve` on a free
+   port, with a `MAX_API_KEY` made for this run;
+3. `adtech audit` (stdout to `report.json`, stderr to `audit.log`);
+4. `python -m tests.real_world score` the report (case runs only).
+
+The case commands live in `tests/`, so the panel runs from the repository root.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+
+from agents.models import get_default_model
+from pydantic import ValidationError
+
+from adtech_agents.config import Config
+from adtech_agents.panel.runs import RunRecord, RunSettings, run_folder, save_run
+from adtech_agents.schemas import AuditReport
+from adtech_agents.scoring import CaseScore
+from adtech_agents.usage import cost_usd, usage_by_model
+
+MAX_ERROR_CHARS = 500
+
+
+class RunFailed(Exception):
+    pass
+
+
+class Launcher:
+    def __init__(self, config: Config, python: Sequence[str] = (sys.executable,)) -> None:
+        self.config = config
+        self.runs_dir = config.PANEL_RUNS_DIR
+        self.python = list(python)
+        """
+        The command that starts Python for every step (tests pass a stand-in).
+        """
+        self._lock = threading.Lock()
+        self._processes: dict[str, subprocess.Popen[bytes]] = {}
+        self._stopping: set[str] = set()
+
+    def start(self, settings: RunSettings) -> RunRecord:
+        # Recorded by name, so the run says which models it used even if the defaults change
+        settings = settings.model_copy(
+            update={
+                "auditor_model": settings.auditor_model or get_default_model(),
+                "admon_model": (settings.admon_model or self.config.ADMON_MODEL)
+                if settings.board
+                else None,
+            }
+        )
+        now = datetime.now(UTC)
+        name = settings.case_id or Path(settings.repo or "project").name
+        run_id = f"{now:%Y%m%d-%H%M%S}-{name}"[:120]
+        folder = run_folder(self.runs_dir, run_id)
+        folder.mkdir(parents=True, exist_ok=False)
+        record = RunRecord(id=run_id, settings=settings, started_at=now)
+        save_run(self.runs_dir, record)
+        threading.Thread(target=self._execute, args=(record,), daemon=True).start()
+        return record
+
+    def stop(self, run_id: str) -> bool:
+        with self._lock:
+            process = self._processes.get(run_id)
+            if process is None:
+                return False
+            self._stopping.add(run_id)
+        _kill(process)
+        return True
+
+    def stop_all(self) -> None:
+        with self._lock:
+            run_ids = list(self._processes)
+        for run_id in run_ids:
+            self.stop(run_id)
+
+    def _execute(self, record: RunRecord) -> None:
+        folder = run_folder(self.runs_dir, record.id)
+        settings = record.settings
+        work = Path(tempfile.mkdtemp(prefix="corvint-run-"))
+        server: subprocess.Popen[bytes] | None = None
+        env = dict(os.environ)
+        if settings.auditor_model:
+            env["OPENAI_DEFAULT_MODEL"] = settings.auditor_model
+        try:
+            if not env.get("OPENAI_API_KEY"):
+                raise RunFailed("OPENAI_API_KEY is not set (in .env where the panel runs).")
+            repo = Path(settings.repo).expanduser() if settings.repo else work / "app"
+            if settings.case_id:
+                self._step(record, "Checking out the case")
+                checkout = ("checkout", settings.case_id, "--out", str(repo))
+                self._setup(self._command("tests.real_world", *checkout), folder)
+            audit = self._command("adtech_agents", "audit", "--repo", str(repo))
+            audit += ["--auditor", settings.auditor]
+            if settings.board:
+                self._step(record, "Starting the mock MAX API")
+                account = folder / "max_account.json"
+                self._setup(
+                    self._command("tests.real_world", "max-account", "--out", str(account)), folder
+                )
+                port = _free_port()
+                env["MAX_API_KEY"] = secrets.token_urlsafe(24)
+                serve = ["serve", "--account", str(account), "--port", str(port)]
+                serve += ["--latency-ms", str(settings.latency_ms)]
+                with (folder / "max_api.log").open("wb") as log:
+                    server = subprocess.Popen(
+                        self._command("adtech_agents", "max-api", *serve),
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        env=env,
+                        start_new_session=True,
+                    )
+                _wait_for_port(port, self.config.PANEL_SETUP_TIMEOUT_SECONDS, server)
+                audit += ["--board", str(folder / "board.jsonl")]
+                audit += ["--max-api", f"http://127.0.0.1:{port}"]
+                if settings.admon_model:
+                    audit += ["--admon-model", settings.admon_model]
+            self._step(record, "Auditing")
+            code = self._audit(record, audit, folder, env)
+            if record.id in self._stopping:
+                record.status = "stopped"
+            elif code != 0:
+                raise RunFailed(
+                    _last_error(folder / "audit.log") or f"The audit exited with {code}"
+                )
+            else:
+                report = AuditReport.model_validate_json((folder / "report.json").read_text())
+                record.findings = len(report.findings)
+                if settings.case_id:
+                    self._step(record, "Scoring")
+                    record.score = self._score(settings.case_id, folder)
+                record.status = "finished"
+        except (RunFailed, OSError, ValidationError, subprocess.SubprocessError) as exc:
+            record.status = "stopped" if record.id in self._stopping else "error"
+            record.error = str(exc)[:MAX_ERROR_CHARS]
+        finally:
+            if server is not None:
+                _kill(server)
+            shutil.rmtree(work, ignore_errors=True)
+            with self._lock:
+                self._processes.pop(record.id, None)
+                self._stopping.discard(record.id)
+            self._finish(record, folder)
+
+    def _audit(
+        self, record: RunRecord, command: list[str], folder: Path, env: dict[str, str]
+    ) -> int:
+        with (
+            (folder / "report.json").open("wb") as stdout,
+            (folder / "audit.log").open("wb") as stderr,
+        ):
+            process = subprocess.Popen(
+                command, stdout=stdout, stderr=stderr, env=env, start_new_session=True
+            )
+            with self._lock:
+                self._processes[record.id] = process
+            return process.wait()
+
+    def _command(self, module: str, *args: str) -> list[str]:
+        return [*self.python, "-m", module, *args]
+
+    def _setup(self, command: list[str], folder: Path) -> str:
+        with (folder / "setup.log").open("ab") as log:
+            result = subprocess.run(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=log,
+                timeout=self.config.PANEL_SETUP_TIMEOUT_SECONDS,
+            )
+        if result.returncode != 0:
+            raise RunFailed(_last_error(folder / "setup.log") or f"{' '.join(command[-4:])} failed")
+        return result.stdout.decode()
+
+    def _score(self, case_id: str, folder: Path) -> CaseScore:
+        output = self._setup(
+            self._command(
+                "tests.real_world", "score", case_id, "--report", str(folder / "report.json")
+            ),
+            folder,
+        )
+        return CaseScore.model_validate_json(output)
+
+    def _step(self, record: RunRecord, step: str) -> None:
+        record.step = step
+        save_run(self.runs_dir, record)
+
+    def _finish(self, record: RunRecord, folder: Path) -> None:
+        try:
+            log = (folder / "audit.log").read_text(errors="replace")
+        except OSError:
+            log = ""
+        default = record.settings.auditor_model or get_default_model()
+        usage = usage_by_model(log, default)
+        record.usage = {model: entry.model_dump() for model, entry in usage.items()}
+        record.cost_usd = cost_usd(usage) if usage else None
+        record.step = "Done"
+        record.finished_at = datetime.now(UTC)
+        save_run(self.runs_dir, record)
+        logging.info(f"Run {record.id}: {record.status}")
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port: int = probe.getsockname()[1]
+        return port
+
+
+def _wait_for_port(port: int, timeout: float, server: subprocess.Popen[bytes]) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if server.poll() is not None:
+            raise RunFailed("The mock MAX API exited at start-up (see max_api.log).")
+        with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 0.5):
+            return
+        time.sleep(0.2)
+    raise RunFailed("The mock MAX API did not start.")
+
+
+def _kill(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is not None:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGTERM)
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+
+def _last_error(log: Path) -> str | None:
+    try:
+        lines = log.read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    errors = [line for line in lines if " ERROR " in line or "Error" in line]
+    shown = errors or lines
+    return shown[-1] if shown else None

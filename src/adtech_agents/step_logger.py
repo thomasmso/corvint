@@ -16,6 +16,7 @@ from typing import Any
 
 from agents import Agent, RunContextWrapper, RunHooks, Tool
 from agents.items import ModelResponse, TResponseInputItem
+from agents.models import get_default_model
 from agents.run_context import AgentHookContext
 from agents.tool_context import ToolContext
 
@@ -65,7 +66,7 @@ class StepLogger(RunHooks[Any]):
         cached = usage.input_tokens_details.cached_tokens
         logging.info(
             f"turn {self.turn}  model  {usage.input_tokens} in ({cached} cached) / "
-            f"{usage.output_tokens} out tokens"
+            f"{usage.output_tokens} out tokens [{model_name(agent)}]"
         )
 
     async def on_tool_start(
@@ -113,6 +114,19 @@ class StepLogger(RunHooks[Any]):
 
 
 BOARD_TOOL_NAMES = frozenset({"post_message", "wait_for_reply", "read_messages"})
+
+
+def model_name(agent: Agent[Any]) -> str:
+    """
+    The model an agent runs on, for pricing its turns: two agents share one log on the board.
+    """
+    model = agent.model
+    if model is None:
+        return get_default_model()
+    if isinstance(model, str):
+        return model
+    name = getattr(model, "model", None)
+    return name if isinstance(name, str) else type(model).__name__
 
 
 def _call_id(context: RunContextWrapper[Any], tool: Tool) -> str:

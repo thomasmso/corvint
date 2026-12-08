@@ -1,0 +1,476 @@
+import { useEffect, useMemo, useState } from "react";
+import { api, type AuditReport, type BoardMessage, type Member, type RunRecord } from "../api";
+import { Callout, Loading, Stat, StatusPill } from "../components";
+import { duration, money, seconds } from "../format";
+
+const MAX_LOG_LINES = 400;
+const NAMES: Record<Member, string> = { auditor: "Auditor", admon: "AdMon", user: "You" };
+
+type Block =
+  | { type: "work"; sender: Member; notes: BoardMessage[] }
+  | { type: "message"; message: BoardMessage };
+
+/**
+ * The board as a thread: each message, and between two messages one folded block of notes per
+ * member (members work at the same time, so their notes interleave on the board).
+ */
+function toBlocks(messages: BoardMessage[]): Block[] {
+  const blocks: Block[] = [];
+  let pending = new Map<Member, BoardMessage[]>();
+  const flush = () => {
+    const groups = [...pending.entries()].sort((a, b) => a[1][0].timestamp.localeCompare(b[1][0].timestamp));
+    for (const [sender, notes] of groups) blocks.push({ type: "work", sender, notes });
+    pending = new Map();
+  };
+  for (const message of messages) {
+    if (message.kind === "note") {
+      pending.set(message.sender, [...(pending.get(message.sender) ?? []), message]);
+    } else {
+      flush();
+      blocks.push({ type: "message", message });
+    }
+  }
+  flush();
+  return blocks;
+}
+
+export default function RunView({ runId }: { runId: string }) {
+  const [record, setRecord] = useState<RunRecord | null>(null);
+  const [messages, setMessages] = useState<BoardMessage[]>([]);
+  const [logs, setLogs] = useState<string[]>([]);
+  const [report, setReport] = useState<AuditReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => new Date().toISOString());
+
+  useEffect(() => {
+    const source = api.events(runId);
+    // A reconnect replays the run from the start
+    source.addEventListener("open", () => {
+      setMessages([]);
+      setLogs([]);
+    });
+    source.addEventListener("message", (e) => setMessages((m) => [...m, JSON.parse(e.data)]));
+    source.addEventListener("log", (e) => setLogs((l) => [...l.slice(1 - MAX_LOG_LINES), JSON.parse(e.data)]));
+    source.addEventListener("status", (e) => setRecord(JSON.parse(e.data)));
+    source.addEventListener("end", () => {
+      source.close();
+      api.run(runId).then((detail) => setReport(detail.report), (e: Error) => setError(e.message));
+    });
+    source.onerror = () => {
+      if (source.readyState === EventSource.CLOSED) setError("Lost the connection to the panel.");
+    };
+    return () => source.close();
+  }, [runId]);
+
+  const running = record?.status === "running";
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setNow(new Date().toISOString()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
+  const blocks = useMemo(() => toBlocks(messages), [messages]);
+  if (!record) return <Loading error={error} />;
+
+  const start = record.started_at;
+  const end = record.finished_at ?? now;
+  const admonNotes = messages.filter((m) => m.sender === "admon" && m.kind === "note");
+  const waited = admonNotes.reduce((sum, m) => sum + (m.waited_ms ?? 0), 0);
+  const replies = new Map(messages.filter((m) => m.reply_to).map((m) => [m.reply_to!, m]));
+  const title = record.settings.case_id ?? record.settings.repo ?? record.id;
+
+  return (
+    <div className="stack" style={{ gap: 16 }}>
+      <div className="row">
+        <h2>{title}</h2>
+        <StatusPill status={record.status} />
+        {record.settings.board && <span className="pill">board on</span>}
+        <span className="spacer" />
+        {running && (
+          <button className="danger" onClick={() => api.stop(runId).catch((e: Error) => setError(e.message))}>
+            Stop
+          </button>
+        )}
+      </div>
+      <Outcome record={record} />
+      {error && <p className="tone-bad">{error}</p>}
+      <div className="grid-detail">
+        <div className="stack" style={{ gap: 14 }}>
+          {record.settings.board && <Timeline messages={messages} start={start} end={end} />}
+          <div className="thread">
+            {blocks.map((block, i) =>
+              block.type === "work" ? (
+                <Work
+                  key={`w${block.notes[0].id}`}
+                  sender={block.sender}
+                  notes={block.notes}
+                  start={start}
+                  open={running && i === blocks.length - 1}
+                />
+              ) : (
+                <Bubble
+                  key={block.message.id}
+                  message={block.message}
+                  start={start}
+                  reply={replies.get(block.message.id)}
+                  messages={messages}
+                />
+              ),
+            )}
+            {messages
+              .filter((m) => (m.kind === "question" || m.kind === "claim") && !replies.has(m.id))
+              .map((m) => (
+                <Pending key={`p${m.id}`} message={m} running={running} />
+              ))}
+            {running && (
+              <div className="small muted row">
+                <span className="dot pulse" style={{ color: "var(--accent)" }} />
+                {record.step}… {Math.round(seconds(start, now))} s
+              </div>
+            )}
+            {!running && record.finished_at && (
+              <div className="small muted">
+                +{Math.round(seconds(start, record.finished_at))} s · run {record.status}
+                {record.findings !== null && ` with ${record.findings} finding${record.findings === 1 ? "" : "s"}`}
+              </div>
+            )}
+            {!running && record.settings.board && !messages.some((m) => m.kind !== "note") && (
+              <p className="small muted">The auditor did not post anything to AdMon in this run.</p>
+            )}
+            {!record.settings.board && messages.length === 0 && (
+              <p className="muted">No message board in this run; the auditor's log is on the right.</p>
+            )}
+          </div>
+        </div>
+        <div className="stack side" style={{ gap: 16 }}>
+          <div className="stats">
+            <Stat value={duration(seconds(start, end))} label="Duration" />
+            <Stat value={money(record.cost_usd)} label="Cost" />
+            <Stat value={record.findings ?? "—"} label="Findings" />
+            {record.settings.board && (
+              <Stat
+                value={admonNotes.length}
+                label={`MAX API calls${waited ? `, ${(waited / 1000).toFixed(1)} s waiting` : ""}`}
+                tone={admonNotes.length === 0 && !running ? "warn" : undefined}
+              />
+            )}
+          </div>
+          {report?.findings.map((finding, i) => (
+            <div className="card" key={i}>
+              <div className="card-header">
+                <span className="mono">{finding.rule_id}</span>
+                <span className="spacer" />
+                <span className="muted">{finding.severity}</span>
+              </div>
+              <div className="card-body stack" style={{ gap: 6 }}>
+                <div className="strong">{finding.title}</div>
+                {finding.evidence.map((evidence, j) => (
+                  <div key={j} className="small secondary">
+                    <span className="mono">
+                      {evidence.file_path}
+                      {evidence.line_start ? `:${evidence.line_start}` : ""}
+                      {evidence.line_end && evidence.line_end !== evidence.line_start ? `-${evidence.line_end}` : ""}
+                    </span>{" "}
+                    {evidence.description}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+          {report && <div className="small secondary">{report.summary}</div>}
+          <Settings record={record} />
+          <Log lines={logs} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Outcome({ record }: { record: RunRecord }) {
+  if (record.status === "running") return null;
+  if (record.status === "error") return <Callout tone="bad" title="The run failed">{record.error}</Callout>;
+  if (record.status === "stopped") return <Callout tone="warn" title="Stopped" />;
+  const score = record.score;
+  if (!score) return <Callout title={`Finished with ${record.findings ?? 0} findings`}>Not a scored case.</Callout>;
+  if (score.fp === 0 && score.fn === 0) {
+    return <Callout tone="good" title={`Passed: found all ${score.tp} expected findings, no false positives`} />;
+  }
+  return (
+    <Callout tone="bad" title={`Failed: ${score.fn} missed, ${score.fp} false positive${score.fp === 1 ? "" : "s"}`}>
+      {score.missed.map((m) => (
+        <div key={m}>
+          Missed <span className="mono">{m}</span>
+        </div>
+      ))}
+      {score.false_positives.map((f) => (
+        <div key={f}>
+          Not expected: <span className="mono">{f}</span>
+        </div>
+      ))}
+    </Callout>
+  );
+}
+
+function Bubble({
+  message,
+  start,
+  reply,
+  messages,
+}: {
+  message: BoardMessage;
+  start: string;
+  reply: BoardMessage | undefined;
+  messages: BoardMessage[];
+}) {
+  const right = message.sender === "admon";
+  const verdict = message.kind === "verdict" ? message.body.split(":")[0] : null;
+  const asked = message.kind === "question" || message.kind === "claim";
+  let footer: string | null = null;
+  if (asked && reply) {
+    footer = `${NAMES[reply.sender]} replied in ${Math.round(seconds(message.timestamp, reply.timestamp))} s`;
+  } else if (message.reply_to) {
+    const asking = messages.find((m) => m.id === message.reply_to);
+    const lookups = messages.filter(
+      (m) =>
+        m.sender === message.sender &&
+        m.kind === "note" &&
+        asking &&
+        m.timestamp >= asking.timestamp &&
+        m.timestamp <= message.timestamp,
+    );
+    const waited = lookups.reduce((sum, m) => sum + (m.waited_ms ?? 0), 0);
+    footer = `Reply to ${message.reply_to} · ${lookups.length} MAX API call${lookups.length === 1 ? "" : "s"}`;
+    if (waited) footer += `, ${(waited / 1000).toFixed(1)} s waiting`;
+  }
+  return (
+    <>
+      <div className={`bubble-row ${right ? "right" : ""}`}>
+        <div className="bubble-wrap">
+          <div className="row small">
+            <span className="strong">{NAMES[message.sender]}</span>
+            <span className="muted">
+              to {message.recipient === "all" ? "everyone" : NAMES[message.recipient]} · {message.kind} · {message.id} · +
+              {Math.round(seconds(start, message.timestamp))} s
+            </span>
+          </div>
+          <div className={`bubble ${message.sender} ${verdict ? `verdict-${verdict}` : ""}`}>{message.body}</div>
+          {message.refs.length > 0 && (
+            <div className="refs">
+              {message.refs.map((ref, i) => (
+                <span key={i} className="pill mono" title={ref.detail ?? undefined}>
+                  {ref.type}: {ref.value}
+                </span>
+              ))}
+            </div>
+          )}
+          {footer && <div className="small muted">{footer}</div>}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Where the reply to `message` will go: after everything posted since, at the end of the thread. */
+function Pending({ message, running }: { message: BoardMessage; running: boolean }) {
+  const who = NAMES[message.recipient as Member] ?? "Someone";
+  return (
+    <div className={`bubble-row ${message.sender === "admon" ? "" : "right"}`}>
+      <div className="bubble-wrap">
+        <div className="bubble pending">
+          {running ? (
+            <>
+              <span className="dot pulse" /> {who} is working on {message.id}…
+            </>
+          ) : (
+            `No reply to ${message.id}: the audit ended before ${who} answered.`
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Work({ sender, notes, start, open }: { sender: Member; notes: BoardMessage[]; start: string; open: boolean }) {
+  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const shown = expanded ?? open;
+  const first = notes[0].timestamp;
+  const last = notes[notes.length - 1].timestamp;
+  const failed = notes.filter((n) => n.body.includes(": error:")).length;
+  const waits = notes.filter((n) => sender === "admon" && (n.waited_ms ?? 0) >= 1000);
+  const span = Math.max(1, Math.round(seconds(first, last) + (notes[0].waited_ms ?? 0) / 1000));
+  return (
+    <div className={`work ${sender}`}>
+      <button className="work-toggle" onClick={() => setExpanded(!shown)}>
+        <span>{shown ? "▾" : "▸"}</span>
+        <span>
+          {NAMES[sender]} worked {span} s · {notes.length} step{notes.length === 1 ? "" : "s"}
+        </span>
+        {failed > 0 && <span className="tone-bad small">{failed} failed</span>}
+        {waits.length > 0 && <span className="wait">MAX API {waitsLabel(waits)}</span>}
+      </button>
+      {shown && (
+        <div className="work-steps">
+          {notes.map((note) => {
+            const isWait = sender === "admon" && (note.waited_ms ?? 0) >= 1000;
+            return (
+              <div key={note.id} className={`step ${note.body.includes(": error:") ? "failed" : ""}`}>
+                <span className="faint">+{Math.round(seconds(start, note.timestamp))} s</span>
+                <span>{note.body}</span>
+                {note.waited_ms !== null &&
+                  (isWait ? (
+                    <span className="wait">waited {(note.waited_ms / 1000).toFixed(1)} s</span>
+                  ) : (
+                    <span className="faint">{note.waited_ms} ms</span>
+                  ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** "2 × 5.0 s" or "5.0 s, 7.2 s": lookups can run in parallel, so waits are not summed. */
+function waitsLabel(notes: BoardMessage[]): string {
+  const waits = notes.map((n) => ((n.waited_ms ?? 0) / 1000).toFixed(1));
+  return new Set(waits).size === 1 && waits.length > 1 ? `${waits.length} × ${waits[0]} s` : waits.map((w) => `${w} s`).join(", ");
+}
+
+function Timeline({ messages, start, end }: { messages: BoardMessage[]; start: string; end: string }) {
+  const total = Math.max(5, seconds(start, end));
+  const width = 720;
+  const left = 64;
+  const x = (iso: string) => left + (Math.max(0, seconds(start, iso)) / total) * (width - left - 10);
+  const lanes: Record<Member, number> = { auditor: 18, admon: 50, user: 82 };
+  const asked = messages.filter((m) => m.kind === "question" || m.kind === "claim");
+  const replyTo = new Map(messages.filter((m) => m.reply_to).map((m) => [m.reply_to!, m]));
+  const ticks = Array.from({ length: 5 }, (_, i) => (total * i) / 4);
+  return (
+    <svg viewBox={`0 0 ${width} 82`} width="100%" style={{ display: "block" }}>
+      {(["auditor", "admon"] as Member[]).map((member) => (
+        <g key={member}>
+          <text x={0} y={lanes[member] + 4} fontSize={11} fill="var(--text-3)">
+            {NAMES[member]}
+          </text>
+          <line x1={left} x2={width - 10} y1={lanes[member]} y2={lanes[member]} stroke="var(--stroke)" />
+        </g>
+      ))}
+      {asked.map((question) => {
+        const reply = replyTo.get(question.id);
+        const from = x(question.timestamp);
+        const to = reply ? x(reply.timestamp) : x(end);
+        return (
+          <rect
+            key={`busy-${question.id}`}
+            x={from}
+            y={lanes.admon - 6}
+            width={Math.max(2, to - from)}
+            height={12}
+            rx={2}
+            fill="var(--fill)"
+          />
+        );
+      })}
+      {messages
+        .filter((m) => m.kind === "note")
+        .map((note) => {
+          const y = lanes[note.sender];
+          const waitedS = (note.waited_ms ?? 0) / 1000;
+          if (note.sender === "admon" && waitedS >= 1) {
+            const to = x(note.timestamp);
+            const from = Math.max(left, to - (waitedS / total) * (width - left - 10));
+            return <rect key={note.id} x={from} y={y - 4} width={to - from} height={8} rx={2} fill="var(--warn)" opacity={0.75} />;
+          }
+          return <circle key={note.id} cx={x(note.timestamp)} cy={y} r={2.5} fill="var(--text-3)" />;
+        })}
+      {asked.map((question) => {
+        const reply = replyTo.get(question.id);
+        return (
+          <g key={`link-${question.id}`}>
+            <line
+              x1={x(question.timestamp)}
+              x2={x(question.timestamp)}
+              y1={lanes[question.sender]}
+              y2={lanes.admon}
+              stroke="var(--accent)"
+              strokeDasharray="3 2"
+            />
+            {reply && (
+              <line
+                x1={x(reply.timestamp)}
+                x2={x(reply.timestamp)}
+                y1={lanes[reply.sender]}
+                y2={lanes[question.sender]}
+                stroke="var(--accent)"
+                strokeDasharray="3 2"
+              />
+            )}
+          </g>
+        );
+      })}
+      {messages
+        .filter((m) => m.kind !== "note")
+        .map((m) => (
+          <circle key={m.id} cx={x(m.timestamp)} cy={lanes[m.sender]} r={4.5} fill="var(--accent)" />
+        ))}
+      {ticks.map((t) => (
+        <text key={t} x={left + (t / total) * (width - left - 10)} y={78} fontSize={10} fill="var(--text-4)" textAnchor="middle">
+          {Math.round(t)} s
+        </text>
+      ))}
+    </svg>
+  );
+}
+
+function Settings({ record }: { record: RunRecord }) {
+  const s = record.settings;
+  return (
+    <div className="stack small secondary" style={{ gap: 3 }}>
+      <div className="strong" style={{ color: "var(--text)" }}>
+        Settings
+      </div>
+      <div>
+        Auditor: {s.auditor}, {s.auditor_model ?? "default model"}
+      </div>
+      {s.board ? (
+        <>
+          <div>AdMon: {s.admon_model ?? "default model"}</div>
+          <div>MAX API: mock, {s.latency_ms / 1000} s per request, key made for this run</div>
+        </>
+      ) : (
+        <div>No message board</div>
+      )}
+      {Object.entries(record.usage).map(([model, usage]) => (
+        <div key={model}>
+          {model}: {usage.turns} turns, {usage.input_tokens.toLocaleString()} in ({usage.cached_tokens.toLocaleString()}{" "}
+          cached) / {usage.output_tokens.toLocaleString()} out
+        </div>
+      ))}
+      <div className="mono faint">runs/{record.id}/</div>
+    </div>
+  );
+}
+
+function Log({ lines }: { lines: string[] }) {
+  const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
+  const shown = all ? lines : lines.filter((line) => !line.includes("HTTP Request:"));
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="row">
+        <button className="work-toggle" onClick={() => setOpen(!open)}>
+          <span>{open ? "▾" : "▸"}</span>
+          <span>Auditor log · {shown.length} lines</span>
+        </button>
+        <span className="spacer" />
+        {open && (
+          <label className="check small muted">
+            <input type="checkbox" checked={all} onChange={() => setAll(!all)} /> HTTP requests
+          </label>
+        )}
+      </div>
+      {open && <div className="log">{shown.join("\n")}</div>}
+    </div>
+  );
+}

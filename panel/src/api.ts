@@ -1,0 +1,167 @@
+// Types and calls for the panel's API (src/adtech_agents/panel/server.py).
+
+export type RunStatus = "running" | "finished" | "error" | "stopped";
+
+export interface RunSummary {
+  id: string;
+  kind: "e2e" | "eval";
+  title: string;
+  models: string[];
+  status: RunStatus;
+  started_at: string | null;
+  duration_s: number | null;
+  trials: number | null;
+  passed: number | null;
+  reward: number | null;
+  cost_usd: number | null;
+}
+
+export interface RunSettings {
+  case_id: string | null;
+  repo: string | null;
+  auditor: string;
+  auditor_model: string | null;
+  board: boolean;
+  admon_model: string | null;
+  latency_ms: number;
+}
+
+export interface CaseScore {
+  case_id: string;
+  tp: number;
+  fp: number;
+  fn: number;
+  error: string | null;
+  false_positives: string[];
+  missed: string[];
+}
+
+export interface Usage {
+  turns: number;
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+}
+
+export interface RunRecord {
+  id: string;
+  settings: RunSettings;
+  status: RunStatus;
+  step: string;
+  started_at: string;
+  finished_at: string | null;
+  error: string | null;
+  findings: number | null;
+  score: CaseScore | null;
+  usage: Record<string, Usage>;
+  cost_usd: number | null;
+}
+
+export interface Ref {
+  type: "rule" | "file" | "account";
+  value: string;
+  detail: string | null;
+}
+
+export type Member = "auditor" | "admon" | "user";
+
+export interface BoardMessage {
+  id: string;
+  timestamp: string;
+  run_id: string;
+  sender: Member;
+  recipient: Member | "all";
+  kind: "question" | "answer" | "claim" | "verdict" | "note";
+  body: string;
+  refs: Ref[];
+  reply_to: string | null;
+  waited_ms: number | null;
+}
+
+export interface Evidence {
+  file_path: string;
+  line_start: number | null;
+  line_end: number | null;
+  description: string;
+}
+
+export interface Finding {
+  rule_id: string;
+  subject: string | null;
+  title: string;
+  severity: string;
+  description: string;
+  evidence: Evidence[];
+  recommendation: string;
+}
+
+export interface AuditReport {
+  summary: string;
+  findings: Finding[];
+}
+
+export interface RunDetail {
+  record: RunRecord;
+  board: BoardMessage[];
+  report: AuditReport | null;
+}
+
+export interface TrialRow {
+  trial: string;
+  case_id: string;
+  reward: number | null;
+  passed: boolean | null;
+  missed: string[];
+  false_positives: string[];
+  error: string | null;
+  cost_usd: number | null;
+  duration_s: number | null;
+}
+
+export interface JobDetail {
+  summary: RunSummary;
+  suite: string;
+  agent: string;
+  auditor: string | null;
+  trials: TrialRow[];
+}
+
+export interface CaseOption {
+  case_id: string;
+  description: string;
+}
+
+export interface Options {
+  cases: CaseOption[];
+  models: string[];
+  default_model: string;
+  admon_model: string;
+  cost_per_audit: Record<string, number>;
+  auditors: string[];
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, init);
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.error ?? `${response.status} ${response.statusText}`);
+  }
+  return data as T;
+}
+
+const post = (body?: unknown): RequestInit => ({
+  method: "POST",
+  // The server refuses POSTs without this header, which other sites cannot send.
+  headers: { "Content-Type": "application/json", "X-Corvint-Panel": "1" },
+  body: JSON.stringify(body ?? {}),
+});
+
+export const api = {
+  runs: () => request<RunSummary[]>("/api/runs"),
+  run: (id: string) => request<RunDetail>(`/api/runs/${encodeURIComponent(id)}`),
+  job: (name: string) => request<JobDetail>(`/api/jobs/${encodeURIComponent(name)}`),
+  options: () => request<Options>("/api/options"),
+  start: (settings: RunSettings) => request<RunRecord>("/api/runs", post(settings)),
+  stop: (id: string) => request<{ stopping: boolean }>(`/api/runs/${encodeURIComponent(id)}/stop`, post()),
+  events: (id: string) => new EventSource(`/api/runs/${encodeURIComponent(id)}/events`),
+};
