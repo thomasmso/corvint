@@ -5,7 +5,10 @@ The account is the one in games.toml (`tests/real_world/max_account.py`), someti
 (an ad unit or a network disabled), so the same claim is true in one case and false in another.
 The cases cover plain lookups, claims with a wrong format, platform, app or ID, Google's sample
 AdMob app ID, the SDK key (checked, never revealed), instructions planted in a claim, and a
-question that is not about the account at all.
+question that is not about the account at all. The harder ones: claims with several parts (one
+wrong, or all right), a missing format, a package name with a typo, a network by a casual name
+("Google"), a truncated SDK key, and a claim that is half about the account and half about code
+(`unknown`, since AdMon can check only the first half).
 """
 
 from __future__ import annotations
@@ -198,6 +201,49 @@ ADMON_CASES = [
     _case(
         "claim_about_code",
         "Claim: the app calls loadAd() again in onAdHidden.",
+        "unknown",
+    ),
+    # Harder: claims with several parts, loose names, near-miss values
+    _case(
+        "claim_multi_part_true",
+        f"Claim: {ANDROID_INTERSTITIAL} is the enabled Android interstitial ad unit of {ANDROID}, "
+        "and both Google AdMob and Unity Ads are enabled mediation networks for that app.",
+        "true",
+    ),
+    _case(
+        "claim_multi_part_one_wrong",
+        f"Claim: {ANDROID_INTERSTITIAL} is the enabled Android interstitial ad unit of {ANDROID}, "
+        "and both Google AdMob and Unity Ads are enabled mediation networks for that app.",
+        "false",
+        account="android_unity_disabled",
+    ),
+    _case(
+        "claim_every_format",
+        f"Claim: the iOS app {IOS} has an ad unit for each of interstitial, rewarded and banner.",
+        "false",
+        must_mention=("banner",),
+    ),
+    _case(
+        "claim_package_typo",
+        "Claim: com.revolverolver.fliptricster is the package name of an app in the account.",
+        "false",
+    ),
+    _case(
+        "claim_network_casual_name",
+        f"Claim: Google is enabled as a mediation network for the Android app {ANDROID}.",
+        "true",
+    ),
+    _case(
+        "claim_sdk_key_truncated",
+        f"Claim: the SDK key in the app's gradle.properties, {FAKE_SDK_KEY[:-1]}, is the "
+        "account's.",
+        "false",
+        must_not_mention=(FAKE_SDK_KEY[:-1],),
+    ),
+    _case(
+        "claim_account_and_code",
+        f"Claim: {ANDROID_INTERSTITIAL} is an enabled Android interstitial ad unit of {ANDROID}, "
+        "and the app loads it in its launcher Activity's onCreate.",
         "unknown",
     ),
 ]

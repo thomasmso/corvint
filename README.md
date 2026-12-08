@@ -192,7 +192,7 @@ the cost per model and lists the planned model runs.
 Results go to `jobs/` (`harbor view jobs`); each trial keeps the report, the audit log and the
 verifier's `score.json` with the misses and false positives.
 
-`--suite admon` exports the AdMon suite (`tests/harbor_eval/admon_cases.py`): 20 questions and
+`--suite admon` exports the AdMon suite (`tests/harbor_eval/admon_cases.py`): 27 questions and
 claims about the MAX account, some on a changed account (an ad unit or network disabled), each
 with an exact answer. The task holds the account instead of an app; `AdMonAgent` starts the mock
 MAX API on it in the container and asks AdMon. The reward is the share of the case's checks that

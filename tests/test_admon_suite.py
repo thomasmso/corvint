@@ -22,14 +22,14 @@ def _answer(verdict: str | None, text: str = "a") -> AdMonAnswer:
 
 def test_case_ids_are_unique() -> None:
     ids = [c.case_id for c in CASES]
-    assert len(ids) == len(set(ids)) == 20
+    assert len(ids) == len(set(ids)) == 27
 
 
 @pytest.mark.parametrize("case", ADMON_CASES, ids=lambda c: c.case.case_id)
-def test_values_to_mention_are_in_the_cases_account(case: AdMonEvalCase) -> None:
+def test_values_to_mention_come_from_the_account_or_the_question(case: AdMonEvalCase) -> None:
     account = case.build_account().model_dump_json()
     for value in case.case.must_mention:
-        assert value in account
+        assert value in account or value in case.case.question
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.case_id)
