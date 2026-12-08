@@ -116,6 +116,10 @@ class Case:
     """
     `None` for a base that is not scored (e.g. the game before the MAX integration).
     """
+    acceptable_findings: list[ExpectedFinding] = field(default_factory=list)
+    """
+    Defensible but not required: neither a hit nor a false alarm (as in `EvalCase`).
+    """
     tree_hash: str | None = None
     """
     `tree_hash()` of the checked-out case, so an accidental change to the case is caught.
