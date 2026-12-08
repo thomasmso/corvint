@@ -6,7 +6,10 @@ from adtech_agents.step_logger import describe_tool_call
 
 
 def test_each_tool_call_reads_as_a_step() -> None:
-    assert describe_tool_call("inspect_app_project", "{}") == "Reading the Podfile and Info.plist…"
+    assert (
+        describe_tool_call("inspect_app_project", "{}")
+        == "Reading the dependency and configuration files…"
+    )
     search = json.dumps({"query": "initializeWithConfiguration", "glob": "*.swift", "regex": False})
     assert (
         describe_tool_call("search_code", search)

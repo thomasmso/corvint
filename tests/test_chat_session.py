@@ -2,17 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
-from typing import Any
 
 import pytest
-from agents import Agent, Model, ModelResponse, TResponseInputItem, Usage
-from agents.items import TResponseOutputItem, TResponseStreamEvent
-from openai.types.responses import (
-    ResponseFunctionToolCall,
-    ResponseOutputMessage,
-    ResponseOutputText,
-)
+from agents import Agent
 
 from adtech_agents import chat_session
 from adtech_agents.agents.max_chat_agent import ChatText
@@ -22,50 +14,16 @@ from adtech_agents.context import Context
 from adtech_agents.tools import chat_tools
 from adtech_agents.tools.chat_tools import AuditResult, ChatState
 from adtech_agents.workflows.install_pods_workflow import InstallResult
-
-
-class ScriptedModel(Model):
-    """
-    Returns the scripted outputs in order and records the input of every call.
-    """
-
-    def __init__(self, outputs: list[TResponseOutputItem]) -> None:
-        self.outputs = outputs
-        self.inputs: list[list[TResponseInputItem]] = []
-
-    async def get_response(self, *args: Any, **kwargs: Any) -> ModelResponse:
-        model_input = kwargs.get("input", args[1] if len(args) > 1 else None)
-        assert isinstance(model_input, list)
-        self.inputs.append(model_input)
-        return ModelResponse(output=[self.outputs.pop(0)], usage=Usage(), response_id=None)
-
-    def stream_response(self, *args: Any, **kwargs: Any) -> AsyncIterator[TResponseStreamEvent]:
-        raise NotImplementedError
-
-
-def _call(name: str, **arguments: Any) -> ResponseFunctionToolCall:
-    return ResponseFunctionToolCall(
-        type="function_call", call_id=f"call-{name}", name=name, arguments=json.dumps(arguments)
-    )
-
-
-def _reply(text: str) -> ResponseOutputMessage:
-    return ResponseOutputMessage(
-        id="msg",
-        type="message",
-        role="assistant",
-        status="completed",
-        content=[ResponseOutputText(type="output_text", text=text, annotations=[])],
-    )
+from tests.scripted_model import ScriptedModel, call, reply
 
 
 def test_conversation_keeps_history_across_messages(monkeypatch: pytest.MonkeyPatch) -> None:
     model = ScriptedModel(
         [
-            _call("audit_project", source="https://github.com/acme/puzzle"),
-            _reply("The Google adapter is missing. Open a pull request?"),
-            _call("install_pods", pods=["AppLovinMediationGoogleAdapter"]),
-            _reply("Opened https://github.com/acme/puzzle/pull/1"),
+            call("audit_project", source="https://github.com/acme/puzzle"),
+            reply("The Google adapter is missing. Open a pull request?"),
+            call("install_pods", pods=["AppLovinMediationGoogleAdapter"]),
+            reply("Opened https://github.com/acme/puzzle/pull/1"),
         ]
     )
     build = chat_session.build_max_chat_agent

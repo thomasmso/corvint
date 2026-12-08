@@ -11,7 +11,7 @@ from adtech_agents.rules import render_rule_catalog
 from adtech_agents.schemas import AgentOutput
 from adtech_agents.tools.code_search import read_file_lines_tool, search_code_tool
 from adtech_agents.tools.common import AuditContext
-from adtech_agents.tools.inspect_app_project import inspect_app_project_tool
+from adtech_agents.tools.inspect_app_project import build_inspect_app_project_tool
 
 INSTRUCTIONS = """\
 You are the iOS MAX Audit Agent, a read-only auditor of AppLovin MAX SDK integrations in iOS
@@ -71,7 +71,7 @@ def build_ios_max_audit_agent() -> Agent[AuditContext]:
     return Agent[AuditContext](
         name="iOS MAX Audit Agent",
         instructions=INSTRUCTIONS.format(catalog=render_rule_catalog(("ios",))),
-        tools=[inspect_app_project_tool, search_code_tool, read_file_lines_tool],
+        tools=[build_inspect_app_project_tool(("ios",)), search_code_tool, read_file_lines_tool],
         output_type=AgentOutput,
         model_settings=get_default_model_settings().resolve(
             ModelSettings(tool_choice="inspect_app_project")

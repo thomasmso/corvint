@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from adtech_agents.config import Config
 from adtech_agents.reference_data import ReferenceData, load_reference_data
-from adtech_agents.schemas import RepositoryInfo
+from adtech_agents.schemas import IosProjectInfo
 from adtech_agents.tools.code_search import MAX_LINE_CHARS, iter_files, read_text
 from adtech_agents.tools.inspect_app_project import (
     UnsupportedProjectError,
@@ -24,8 +26,14 @@ REFERENCE = ReferenceData(
 INFO_PLIST = "PuzzleQuest/Info.plist"
 
 
+def _ios(root: Path, config: Config, reference: ReferenceData) -> IosProjectInfo:
+    [project] = inspect_app_project(root, config, reference)
+    assert isinstance(project, IosProjectInfo)
+    return project
+
+
 def test_clean_fixture() -> None:
-    info = inspect_app_project(FIXTURES / "ios_swift_max_clean", Config(), SNAPSHOT)
+    info = _ios(FIXTURES / "ios_swift_max_clean", Config(), SNAPSHOT)
     assert info.platform == "ios"
     assert info.dependency_files == ["Podfile"]
     assert {d.name: (d.version, d.allows_latest_version) for d in info.dependencies} == {
@@ -37,13 +45,14 @@ def test_clean_fixture() -> None:
     assert plist.path == INFO_PLIST
     assert not plist.sdk_key_present  # the key is in the init configuration
     assert plist.tracking_usage_description_present
+    assert plist.admob_app_id_present
     assert plist.skadnetwork_id_count == len(SNAPSHOT.skadnetwork_ids)
     assert plist.missing_applovin_skadnetwork_ids == []
 
 
 def test_defect_fixtures() -> None:
-    def inspect(fixture: str) -> RepositoryInfo:
-        return inspect_app_project(FIXTURES / fixture, Config(), SNAPSHOT)
+    def inspect(fixture: str) -> IosProjectInfo:
+        return _ios(FIXTURES / fixture, Config(), SNAPSHOT)
 
     outdated = inspect("ios_swift_max_sdk_outdated")
     assert [d.allows_latest_version for d in outdated.dependencies if d.name == "AppLovinSDK"] == [
@@ -60,7 +69,7 @@ def test_defect_fixtures() -> None:
 def test_every_fixture_is_an_inspectable_xcode_project(fixture: str) -> None:
     root = FIXTURES / fixture
     assert (root / "PuzzleQuest.xcodeproj" / "project.pbxproj").is_file()
-    assert inspect_app_project(root, Config(), SNAPSHOT).info_plists
+    assert _ios(root, Config(), SNAPSHOT).info_plists
     for file in iter_files(root):
         text = read_text(root / file) or ""
         assert all(len(line) <= MAX_LINE_CHARS for line in text.splitlines()), file
@@ -96,14 +105,14 @@ def test_pods_and_derived_data_are_skipped(make_repo: MakeRepo) -> None:
             "DerivedData/Podfile": "pod 'AppLovinSDK', '1.0.0'\n",
         }
     )
-    repository_info = inspect_app_project(root, Config(), REFERENCE)
+    repository_info = _ios(root, Config(), REFERENCE)
     assert repository_info.dependency_files == ["Podfile"]
     assert [d.version for d in repository_info.dependencies] == ["13.6.4"]
 
 
 def test_unreadable_info_plist_is_skipped(make_repo: MakeRepo) -> None:
     root = make_repo({"Podfile": "pod 'AppLovinSDK'\n", "App/Info.plist": "not a plist"})
-    assert inspect_app_project(root, Config(), REFERENCE).info_plists == []
+    assert _ios(root, Config(), REFERENCE).info_plists == []
 
 
 def test_unity_project_is_unsupported(make_repo: MakeRepo) -> None:

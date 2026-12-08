@@ -101,7 +101,7 @@ def describe_tool_call(name: str, arguments: str) -> str:
         args = {}
     match name:
         case "inspect_app_project":
-            return "Reading the Podfile and Info.plist…"
+            return "Reading the dependency and configuration files…"
         case "search_code":
             query = _shown(args.get("query"), MAX_QUERY_CHARS)
             where = _shown(args["glob"], MAX_QUERY_CHARS) if args.get("glob") else "the code"
@@ -140,5 +140,5 @@ def _summarize(result: object) -> str:
     if "lines" in data:
         return f"{len(data['lines'])} of {data.get('total_lines')} lines"
     if "dependencies" in data:
-        return f"{len(data['dependencies'])} AppLovin pods"
+        return f"{len(data['dependencies'])} AppLovin dependencies"
     return f"{len(text)} chars"

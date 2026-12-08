@@ -175,7 +175,7 @@ def test_installing_pods_fixes_exactly_the_podfile_defects(case: EvalCase, tmp_p
 
     apply_changes(root, changes)
     newest = {SDK_POD: SNAPSHOT.latest_sdk_version, **SNAPSHOT.adapter_versions}
-    info = inspect_app_project(root, Config(), SNAPSHOT)
+    [info] = inspect_app_project(root, Config(), SNAPSHOT)
     declared = {d.name: d.version.split(", ") if d.version else [] for d in info.dependencies}
     for pod in ALL_PODS:
         assert allows_version(declared[pod], newest[pod]), pod

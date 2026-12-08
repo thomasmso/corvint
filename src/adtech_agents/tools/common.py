@@ -10,7 +10,7 @@ from typing import Any
 
 from agents import RunContextWrapper
 
-from adtech_agents.schemas import RepositoryInfo
+from adtech_agents.schemas import ProjectInfo
 
 
 @dataclass
@@ -20,7 +20,10 @@ class AuditContext:
     """
 
     repo_root: Path
-    repository_info: RepositoryInfo
+    projects: list[ProjectInfo]
+    """
+    What `inspect_app_project` returns: the inspected project of each platform being audited.
+    """
 
 
 class ToolError(ValueError):

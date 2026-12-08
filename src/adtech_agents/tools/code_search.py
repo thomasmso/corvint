@@ -15,7 +15,8 @@ from pydantic import BaseModel
 
 from adtech_agents.tools.common import AuditContext, ToolError, tool_error
 
-# Build output and installed third-party code (CocoaPods), skipped at any depth.
+# Build output and installed third-party code (CocoaPods), skipped at any depth. Hidden
+# directories (.gradle, .idea, .git) are skipped too.
 SKIP_DIRS = frozenset({"build", "Pods", "DerivedData", "Carthage", "node_modules"})
 
 MAX_FILE_BYTES = 2_000_000

@@ -15,6 +15,9 @@ VerificationStatus = Literal["evidence_verified", "requires_manual_review"]
 
 class Dependency(BaseModel):
     name: str
+    """
+    CocoaPods pod, or Maven `group:artifact` for Gradle.
+    """
     version: str | None
     """
     Exactly as written in the file; `None` when the file does not state one.
@@ -23,8 +26,17 @@ class Dependency(BaseModel):
     line: int | None
     allows_latest_version: bool | None = None
     """
-    Whether the constraint lets CocoaPods install `RepositoryInfo.latest_sdk_version`. Only
-    checked for `AppLovinSDK`; `None` when not checked or the constraint cannot be parsed.
+    Whether the declared version admits the project info's `latest_sdk_version`. Only checked
+    for the AppLovin SDK itself; `None` when not checked or the version cannot be parsed.
+    """
+
+
+class GradleDependency(Dependency):
+    resolved_version: str | None
+    """
+    The version after looking up a variable (`$applovinSdkVersion` from an `ext` block or
+    `gradle.properties`, or a version catalog entry); the declared version when it is a literal;
+    `None` if it could not be resolved.
     """
 
 
@@ -38,12 +50,16 @@ class InfoPlist(BaseModel):
     """
     Non-empty `NSUserTrackingUsageDescription`.
     """
+    admob_app_id_present: bool
+    """
+    Non-empty `GADApplicationIdentifier`.
+    """
     skadnetwork_id_count: int
     missing_applovin_skadnetwork_ids: list[str]
 
 
-class RepositoryInfo(BaseModel):
-    platform: Literal["ios", "unknown"]
+class IosProjectInfo(BaseModel):
+    platform: Literal["ios"] = "ios"
     dependency_files: list[str]
     """
     `Podfile` paths.
@@ -54,6 +70,51 @@ class RepositoryInfo(BaseModel):
     """
     Newest published `AppLovinSDK` (reference data fetched by our code, not from the repo).
     """
+
+
+class AndroidManifest(BaseModel):
+    path: str
+    admob_app_id_present: bool
+    """
+    Non-empty `com.google.android.gms.ads.APPLICATION_ID` meta-data (a placeholder counts).
+    """
+    sdk_key_present: bool
+    """
+    Non-empty `applovin.sdk.key` meta-data.
+    """
+
+
+class BuildConfigField(BaseModel):
+    """
+    A `buildConfigField` whose value is computed when Gradle runs (e.g. read from a Gradle
+    property in `~/.gradle/gradle.properties` or passed with `-P`), so the repository does not
+    contain it.
+    """
+
+    name: str
+    source_file: str
+    line: int
+
+
+class AndroidProjectInfo(BaseModel):
+    platform: Literal["android"] = "android"
+    dependency_files: list[str]
+    """
+    Gradle build files, `gradle.properties` and version catalogs.
+    """
+    dependencies: list[GradleDependency]
+    """
+    `com.applovin` dependencies (the SDK and mediation adapters).
+    """
+    manifests: list[AndroidManifest]
+    computed_build_config_fields: list[BuildConfigField]
+    latest_sdk_version: str
+    """
+    Newest published `com.applovin:applovin-sdk` (reference data fetched by our code).
+    """
+
+
+ProjectInfo = IosProjectInfo | AndroidProjectInfo
 
 
 # Finding and Evidence double as the agent's structured output, so every field is required
