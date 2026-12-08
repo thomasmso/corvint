@@ -187,6 +187,8 @@ Each task's `solution/` holds the expected findings as a report: `harbor run -a 
 calls) must score 1 on every task, which checks the verifier and the cases.
 **Each trial calls the model and costs money**, like `adtech eval`. A Harbor run tests one agent,
 so run it once per `--ak auditor=…` to compare auditors; `-m openai/<model>` picks the model.
+Each trial records the model, its tokens and `cost_usd`; `tests/evals/model_costs.md` estimates
+the cost per model and lists the planned model runs.
 Results go to `jobs/` (`harbor view jobs`); each trial keeps the report, the audit log and the
 verifier's `score.json` with the misses and false positives. The task instruction lists the rule
 ids and the report format, so other Harbor agents can be scored on the same tasks.
