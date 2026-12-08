@@ -15,6 +15,9 @@ class Config:
     OPENAI_API_KEY: str = field(
         default_factory=lambda: os.environ.get("OPENAI_API_KEY", ""), repr=False
     )
+    # The publisher's MAX API key: the mock MAX API accepts only it, and AdMon's tools send it.
+    # Never shown to a model.
+    MAX_API_KEY: str = field(default_factory=lambda: os.environ.get("MAX_API_KEY", ""), repr=False)
 
     # --- Agent ---
     # Model turns per audit before the SDK raises `MaxTurnsExceeded`
@@ -45,6 +48,12 @@ class Config:
         "https://unity.applovin.com/max/1.0/integration_manager_info?plugin_version=13.6.4"
     )
     HTTP_TIMEOUT_SECONDS: float = 20.0
+
+    # --- Mock MAX API (`adtech max-api serve`) ---
+    MAX_API_HOST: str = "127.0.0.1"
+    MAX_API_PORT: int = 8765
+    # Wait per request, so the delay shows in a demo; eval runs pass --latency-ms 0.
+    MAX_API_LATENCY_SECONDS: float = 5.0
 
     # --- Project changes ---
     # Written to the app's Info.plist when installing the AdMob adapter without an AdMob app ID

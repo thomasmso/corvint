@@ -10,10 +10,8 @@
 # The app registered in the MAX account. Ad units only fill for these IDs, so every game is built
 # with them; the SDK key is not here but in ~/.gradle/gradle.properties (`applovinSdkKey`).
 #
-# Also the answer key for the AdMon agent, which will look up the SDK key and ad unit IDs for each
-# format. Its evals will include failures on purpose (the mock server returns a wrong or missing
-# key, an ad unit of the wrong format or platform, or times out); the correct outcome is that
-# nothing is integrated with those values and the user is told what is missing.
+# Also the account the mock MAX API serves (`tests/real_world/max_account.py`), which the AdMon
+# agent reads. It is the source of truth: always correct, never stale, only slow.
 [max_app]
 android_package = "com.revolverolver.fliptrickster"
 ios_bundle_id = "com.revolverolver.flipmania"

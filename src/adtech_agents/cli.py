@@ -1,6 +1,6 @@
 """
-`adtech` command line: `chat` with the agent, `audit` one repository, `eval` the fixture suite, or
-`install` pods through a pull request.
+`adtech` command line: `chat` with the agent, `audit` one repository, `eval` the fixture suite,
+`install` pods through a pull request, or `max-api serve` the mock MAX API.
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ from adtech_agents.config import Config
 from adtech_agents.context import Context
 from adtech_agents.evals import render_scores, run_suite, save_results
 from adtech_agents.github_app import GitHubError
+from adtech_agents.max_api.schemas import MaxAccount
+from adtech_agents.max_api.server import make_server
 from adtech_agents.project_changes import ChangeError
 from adtech_agents.reference_data import (
     ADAPTER_PODS,
@@ -119,9 +121,33 @@ def _run(args: argparse.Namespace, ctx: Context) -> int:
                 kind = "a draft pull request" if result.draft else "a pull request"
                 print(f"Opened {kind}: {result.pull_request_url}")
             return 0
+        case "max-api":
+            return _serve_max_api(args, ctx.config)
         case _:
             logging.error(f"Unknown command: {args.command}")
             return 2
+
+
+def _serve_max_api(args: argparse.Namespace, config: Config) -> int:
+    if not config.MAX_API_KEY:
+        logging.error("MAX_API_KEY is not set: the mock MAX API accepts only requests with it.")
+        return 2
+    try:
+        account = MaxAccount.load(args.account)
+    except (OSError, ValidationError) as exc:
+        logging.error(f"Cannot load the account: {exc}")
+        return 1
+    latency = config.MAX_API_LATENCY_SECONDS if args.latency_ms is None else args.latency_ms / 1000
+    server = make_server(account, config.MAX_API_KEY, args.host, args.port, latency)
+    host, port = server.server_address[:2]
+    logging.info(f"Mock MAX API at http://{host!s}:{port} ({latency:g} s per request)")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
 
 
 async def _chat(ctx: Context) -> None:
@@ -178,6 +204,25 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--repo", required=True, help="Local git repository or GitHub URL.")
     install.add_argument(
         "--pod", action="append", required=True, choices=[SDK_POD, *ADAPTER_PODS.values()]
+    )
+
+    max_api = subparser.add_parser("max-api", help="The mock MAX API.")
+    max_api_commands = max_api.add_subparsers(dest="max_api_command", required=True)
+    serve = max_api_commands.add_parser(
+        "serve", help="Serve one account from a JSON file until interrupted (needs MAX_API_KEY)."
+    )
+    serve.add_argument(
+        "--account",
+        type=Path,
+        required=True,
+        help="The account as JSON, e.g. from `python -m tests.real_world max-account`.",
+    )
+    serve.add_argument("--host", default=Config.MAX_API_HOST)
+    serve.add_argument("--port", type=int, default=Config.MAX_API_PORT)
+    serve.add_argument(
+        "--latency-ms",
+        type=int,
+        help=f"Wait per request (default {Config.MAX_API_LATENCY_SECONDS * 1000:g}).",
     )
 
     return parser

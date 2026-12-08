@@ -7,7 +7,7 @@ delegates, initialization at the wrong time, privacy settings), and, if you agre
 pull request that adds the missing adapter pods. You talk to it in the terminal with `adtech chat`.
 
 This README gets you from a fresh clone to a running agent and a reproduced evaluation. Sections 1
-to 4 are all you need for the audit and the evaluation; section 5 (pull requests) is optional.
+to 4 are all you need for the audit and the evaluation; section 6 (pull requests) is optional.
 
 ## 1. Prerequisites
 
@@ -15,7 +15,7 @@ to 4 are all you need for the audit and the evaluation; section 5 (pull requests
 | --- | --- |
 | Everything | macOS or Linux, `git`, [uv](https://docs.astral.sh/uv/) (installs Python 3.12 for you) |
 | The agent and the evaluation | An OpenAI API key with access to `gpt-5.6-luna` (the openai-agents default model) |
-| Pull requests (optional) | A GitHub account and your own GitHub App (section 5) |
+| Pull requests (optional) | A GitHub account and your own GitHub App (section 6) |
 | Build check before pull requests (optional) | macOS with Xcode and CocoaPods (`brew install cocoapods`) |
 | Regenerating fixtures (optional, rarely) | XcodeGen (`brew install xcodegen`) |
 
@@ -55,7 +55,7 @@ Optional: set `OPENAI_DEFAULT_MODEL` (in `.env` or your shell) to try another Op
 reported results use the default, `gpt-5.6-luna`.
 
 Leave `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH` empty unless you set up pull requests
-(section 5). Tracing to the OpenAI dashboard is off, because traces would contain the audited code.
+(section 6). Tracing to the OpenAI dashboard is off, because traces would contain the audited code.
 
 ## 4. Run the agent
 
@@ -74,7 +74,7 @@ Google AdMob adapter is missing:
 ```
 
 It prints each step while it works ("Reading the dependency and configuration files…", "Searching *.swift for
-…"), then explains the findings and offers a pull request. Opening one needs section 5; without
+…"), then explains the findings and offers a pull request. Opening one needs section 6; without
 it, the agent explains why it can't. Type `exit` or press Ctrl-D to quit. Add `--verbose` to see
 every model turn, tool call, token count and HTTP request.
 
@@ -243,7 +243,25 @@ later ones take seconds. A Podfile is Ruby and build phases are scripts, so the 
 repository's own code on your machine: only point Corvint at repositories you trust. The build
 gets a minimal environment (`PATH`, `HOME`, locale; no API keys or GitHub App settings).
 
-## 7. Troubleshooting
+## 7. Optional: the mock MAX API
+
+A stand-in for AppLovin's MAX management API, which the AdMon agent (in progress) will call: one
+account's apps, SDK key, AdMob app IDs, ad units and mediation networks, served over HTTP. It has
+no UI. It is always correct and only slow: every request waits 5 seconds (`--latency-ms` changes
+it). Requests need the publisher's API key (`Authorization: Bearer <key>`), which it reads from
+`MAX_API_KEY` at start-up.
+
+```bash
+uv run python -m tests.real_world max-account --out /tmp/max_account.json  # from games.toml
+MAX_API_KEY=<any key> uv run adtech max-api serve --account /tmp/max_account.json
+curl -H "Authorization: Bearer <same key>" "http://127.0.0.1:8765/apps?platform=android"
+```
+
+Endpoints: `/account` (SDK key), `/apps?platform=&package_name=`, `/apps/{id}`,
+`/apps/{id}/ad_units`, `/apps/{id}/networks`, `/ad_units/{id}`. A 404 means the account has no
+such object. The generated account has a made-up SDK key and AdMob app IDs.
+
+## 8. Troubleshooting
 
 | Message | Fix |
 | --- | --- |
@@ -282,7 +300,7 @@ as untrusted data.
 
 ```text
 src/adtech_agents/
-  cli.py                     `adtech chat` / `audit` / `eval` / `install`
+  cli.py                     `adtech chat` / `audit` / `eval` / `install` / `max-api serve`
   chat_session.py            ChatSession: one conversation, shared by every interface
   agents/max_chat_agent.py   the chat agent: loads its text, tool list
   prompts/<locale>/chat.toml the chat agent's text (only `en` so far)
@@ -303,6 +321,7 @@ src/adtech_agents/
   evals.py                   fixture evaluation runner (`adtech eval`)
   scoring.py                 the grader, shared with the Harbor verifier
   config.py                  settings (model turns, URLs, timeouts, paths)
+  max_api/                   the mock MAX API: account schema and HTTP server
 tests/
   fixtures/                  generated Xcode test apps (fixture data)
   generate_fixtures.py       regenerates them: uv run python -m tests.generate_fixtures
@@ -310,6 +329,7 @@ tests/
   real_world/                cases on open-source apps pinned to a commit, built on demand:
                              uv run python -m tests.real_world list | checkout <case> --out <dir>
   real_world/games.toml      each game's upstream, fork, commits and build command; the MAX app IDs
+  real_world/max_account.py the mock MAX API's account, from games.toml
   evals/                     cases.jsonl, reference_data.json, ablation.md
   harbor_eval/               Harbor task export and installed agent; task_template/ holds each
                              task's test.sh, grade.py (verifier), solve.sh (oracle), Dockerfile
