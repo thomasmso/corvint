@@ -13,6 +13,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from adtech_agents.agents.max_audit_agent import AuditorMode
 from adtech_agents.context import Context
 from adtech_agents.reference_data import load_reference_data
 from adtech_agents.rules import RuleId
@@ -61,7 +62,7 @@ class CaseScore(BaseModel):
         return self.error is None and self.fp == 0 and self.fn == 0
 
 
-async def run_suite(ctx: Context) -> list[CaseScore]:
+async def run_suite(ctx: Context, auditor: AuditorMode = "platform") -> list[CaseScore]:
     """
     Run each case; a failed run is recorded as an error so the rest of the suite still runs.
     """
@@ -70,7 +71,9 @@ async def run_suite(ctx: Context) -> list[CaseScore]:
     scores = []
     for case in load_cases(suite):
         try:
-            report = await audit_max_integration(suite.parent / case.fixture, ctx, reference_data)
+            report = await audit_max_integration(
+                suite.parent / case.fixture, ctx, reference_data, auditor
+            )
         except Exception as exc:
             scores.append(
                 CaseScore(
@@ -88,13 +91,14 @@ async def run_suite(ctx: Context) -> list[CaseScore]:
     return scores
 
 
-def save_results(scores: list[CaseScore], results_dir: Path) -> Path:
+def save_results(scores: list[CaseScore], results_dir: Path, auditor: AuditorMode) -> Path:
     """
-    Write one JSON file per run: totals, then per case pass/fail, misses, false alarms and the
-    full report.
+    Write one JSON file per run: the auditor mode and totals, then per case pass/fail, misses,
+    false alarms and the full report.
     """
     precision, recall = _precision_recall(scores)
     results = {
+        "auditor": auditor,
         "precision": precision,
         "recall": recall,
         "passed": sum(s.passed for s in scores),

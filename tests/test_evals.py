@@ -61,8 +61,9 @@ def test_scoring_counts_hits_false_alarms_and_misses() -> None:
 def test_results_file_lists_pass_and_fail(tmp_path: Path) -> None:
     passed = CaseScore(case_id="clean", tp=0, fp=0, fn=0)
     failed = CaseScore(case_id="bug", tp=0, fp=0, fn=1, missed=["MAX-INIT-MISSING (None)"])
-    results = json.loads(save_results([passed, failed], tmp_path / "results").read_text())
-    assert (results["passed"], results["recall"]) == (1, 0.0)
+    path = save_results([passed, failed], tmp_path / "results", "consolidated")
+    results = json.loads(path.read_text())
+    assert (results["auditor"], results["passed"], results["recall"]) == ("consolidated", 1, 0.0)
     assert [(c["case_id"], c["passed"], c["missed"]) for c in results["cases"]] == [
         ("clean", True, []),
         ("bug", False, ["MAX-INIT-MISSING (None)"]),

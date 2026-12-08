@@ -73,7 +73,7 @@ Google AdMob adapter is missing:
 > tests/fixtures/ios_swift_max_network_missing_admob
 ```
 
-It prints each step while it works ("Reading the Podfile and Info.plist…", "Searching *.swift for
+It prints each step while it works ("Reading the dependency and configuration files…", "Searching *.swift for
 …"), then explains the findings and offers a pull request. Opening one needs section 5; without
 it, the agent explains why it can't. Type `exit` or press Ctrl-D to quit. Add `--verbose` to see
 every model turn, tool call, token count and HTTP request.
@@ -87,7 +87,16 @@ uv run adtech audit --repo tests/fixtures/ios_swift_max_ad_delegate_missing
 ```
 
 Prints the report: a summary, the findings (rule id, severity, evidence with file and line range),
-and any findings the citation check rejected.
+and any findings the citation check rejected. `--repo` may also be an Android app (Gradle), e.g. a
+real-world case checked out with `uv run python -m tests.real_world checkout <case> --out <dir>`.
+
+`--auditor` picks which auditor runs, for comparing them (also on `adtech eval`):
+
+- `platform` (default): the iOS or the Android MAX Audit Agent, with that platform's procedure and
+  rule wording; a repository with both platforms gets one audit per platform, merged.
+- `consolidated`: one auditor with both procedures and both wordings.
+- `baseline`: only the rule ids, the newest SDK versions and code search; no procedure, no rule
+  descriptions and no `inspect_app_project`, to measure what the model brings on its own.
 
 ## 5. Reproduce the evaluation
 
@@ -147,8 +156,9 @@ The grader is code, not an LLM judge (`src/adtech_agents/evals.py`):
   out of the totals (the JSON file has per-case `tp`, `fp` and `fn`).
 - **Expect noise.** Identical runs of the same prompt differed by up to five passed cases. The paper
   reports three runs per configuration; run `adtech eval` three times and compare means, not
-  single runs. For the current prompt (step 5 of the ablation) the three runs passed 36, 37 and
-  33 of 49 (precision 0.85, recall 0.80).
+  single runs. For the prompt of step 5 of the ablation the three runs passed 36, 37 and 33 of 49
+  (precision 0.85, recall 0.80). The current iOS prompt adds the AdMob app ID, ad show and
+  duplicate ad unit rules, shared with Android, and has not been measured yet.
 - **The ablation** (`tests/evals/ablation.md`) describes each prompt and tool change, the scores
   of its three runs, which cases fail most and the answer leak that was found and fixed. Each
   step was run in a separate copy of the repository; the steps are not separate commits, so only
@@ -212,7 +222,7 @@ gets a minimal environment (`PATH`, `HOME`, locale; no API keys or GitHub App se
 | `the GitHub App is not installed on <owner>/<repo>` | Install your app on that repository (section 6, step 3). |
 | `401 Bad credentials` from GitHub | Check `GITHUB_APP_ID` and that the `.pem` belongs to that app. |
 | `Not built: pod not found on this machine` | Install CocoaPods, or ignore: the pull request opens without the build. |
-| `… is a Unity project` or `… is not an iOS project` | The audit handles native iOS apps (an `.xcodeproj` or `Podfile`); Unity, Android and Flutter projects are not supported yet. |
+| `… is a Unity project` or `… is not an iOS or Android project` | The audit handles native iOS apps (an `.xcodeproj` or `Podfile`) and native Android apps (a Gradle build and an `AndroidManifest.xml`); Unity, Flutter and React Native projects are not supported yet. Pull requests are iOS only. |
 
 ## How it works
 
@@ -223,15 +233,20 @@ Two agents, built on the [OpenAI Agents SDK](https://github.com/openai/openai-ag
   `install_pods`, which opens the pull request, only for the project it audited last and only
   with pods from a fixed list. Its wording and conversation steps live in
   `prompts/en/chat.toml`; what it may do is enforced in `tools/chat_tools.py`.
-- **The auditor** (`agents/ios_max_audit_agent.py`) is read-only and has three tools:
-  `inspect_app_project` (AppLovin pods and their version constraints from each `Podfile`, and per
-  `Info.plist` the SDK key, tracking description and missing SKAdNetwork IDs),
-  `search_code` (line search, skipping `Pods/` and build output) and `read_file_lines`. Findings
-  use the rule ids in `rules.py`, which the evaluation shares.
+- **The auditor** (`agents/max_audit_agent.py`) is read-only and has three tools:
+  `inspect_app_project`, `search_code` (line search, skipping `Pods/`, build output and hidden
+  directories) and `read_file_lines`. `inspect_app_project` is computed by our code before the
+  model starts: for iOS, AppLovin pods and their version constraints from each `Podfile`, and per
+  `Info.plist` the SDK key, tracking description, AdMob app ID and missing SKAdNetwork IDs; for
+  Android, the `com.applovin` Gradle dependencies (versions declared through `ext`,
+  `gradle.properties` or a version catalog are looked up, Gradle is never run), per
+  `AndroidManifest.xml` the AdMob app ID and SDK key, and the `buildConfigField`s computed when
+  Gradle runs. Findings use the rule ids in `rules.py`, one catalog with wording per platform,
+  which the evaluation shares.
 
-Our code, never the model, fetches the newest `AppLovinSDK` version (CocoaPods trunk), the newest
-adapter versions (AppLovin's Integration Manager) and AppLovin's SKAdNetwork IDs before each
-audit, and computes the comparisons the model sees. The model never supplies paths outside the
+Our code, never the model, fetches the newest `AppLovinSDK` version (CocoaPods trunk) and
+`applovin-sdk` version (Maven Central), the newest adapter versions (AppLovin's Integration
+Manager) and AppLovin's SKAdNetwork IDs before each audit, and computes the comparisons the model sees. The model never supplies paths outside the
 repository, URLs or shell commands, and repository content is treated as untrusted data.
 
 ```text
@@ -241,9 +256,10 @@ src/adtech_agents/
   agents/max_chat_agent.py   the chat agent: loads its text, tool list
   prompts/<locale>/chat.toml the chat agent's text (only `en` so far)
   tools/chat_tools.py        audit_project and install_pods, per-conversation state and limits
-  agents/ios_max_audit_agent.py  the auditor: prompt and tool list
-  workflows/audit_max_integration_workflow.py  run the auditor, validate citations
-  tools/inspect_app_project.py Podfile and Info.plist parsing
+  agents/max_audit_agent.py  the auditors (platform, consolidated, baseline): prompts and tools
+  workflows/audit_max_integration_workflow.py  inspect, run the auditor(s), validate citations
+  tools/inspect_app_project.py platform detection; Podfile and Info.plist parsing
+  tools/android_project.py   Gradle dependencies, manifests and buildConfigFields
   tools/code_search.py       repository walking, path guard, search and line reads
   step_logger.py             per-step logs and the readable progress lines
   reference_data.py          newest SDK and adapter versions, SKAdNetwork IDs (fixed URLs)
@@ -252,7 +268,7 @@ src/adtech_agents/
   build_check.py             pod install + xcodebuild for the simulator, minimal environment
   workspace.py               temporary worktree or clone, commit, push
   github_app.py              GitHub App tokens and pull requests
-  rules.py                   rule ids shared by the prompt and the evaluation
+  rules.py                   rule ids and per-platform wording, shared by prompts and evaluation
   evals.py                   evaluation runner and grader
   config.py                  settings (model turns, URLs, timeouts, paths)
 tests/
@@ -275,6 +291,7 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pyt
 
 To step through in Cursor or VS Code, use the configurations in `.vscode/launch.json` (F5).
 
-Not in v0: Unity and Android apps, Swift Package Manager installs, adapters other than Google and
+Not in v0: Unity apps, pull requests and build checks for Android apps, an evaluation runner for
+the real-world cases (planned through Harbor), Swift Package Manager installs, adapters other than Google and
 Unity Ads, adapter/SDK compatibility checks, running the app on a simulator or device, builds on a
 remote runner, Slack, and an evaluation of the chat agent.

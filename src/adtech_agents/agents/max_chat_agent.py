@@ -1,6 +1,7 @@
 """
 MAX Chat Agent: talks with a publisher, audits their iOS project and opens a pull request with the
-pods it needs. The audit itself is the read-only iOS MAX Audit Agent, run by `audit_project`.
+pods it needs. The audit itself is the read-only MAX Audit Agent for the project's platform, run
+by `audit_project`.
 
 What the agent says and the order it works in come from `prompts/<locale>/chat.toml`; what it may
 do is enforced by its tools.

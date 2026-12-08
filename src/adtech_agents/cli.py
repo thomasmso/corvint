@@ -17,6 +17,7 @@ from agents import AgentsException
 from agents import _debug as agents_debug
 from dotenv import find_dotenv, load_dotenv
 
+from adtech_agents.agents.max_audit_agent import AUDITOR_MODES
 from adtech_agents.chat_session import ChatSession
 from adtech_agents.config import Config
 from adtech_agents.context import Context
@@ -76,16 +77,16 @@ def _run(args: argparse.Namespace, ctx: Context) -> int:
             return 0
         case "audit":
             try:
-                report = asyncio.run(audit_max_integration(args.repo, ctx))
+                report = asyncio.run(audit_max_integration(args.repo, ctx, auditor=args.auditor))
             except (UnsupportedProjectError, ReferenceDataError) as exc:
                 logging.error(f"Cannot audit: {exc}")
                 return 1
             print(report.model_dump_json(indent=2))
             return 0
         case "eval":
-            scores = asyncio.run(run_suite(ctx))
+            scores = asyncio.run(run_suite(ctx, args.auditor))
             print(render_scores(scores))
-            path = save_results(scores, ctx.config.EVAL_RESULTS_DIR)
+            path = save_results(scores, ctx.config.EVAL_RESULTS_DIR, args.auditor)
             logging.info(f"Saved eval results to {path}")
             return 1 if any(score.error for score in scores) else 0
         # If want to test manually install pods (debugging shortcut essentially)
@@ -150,8 +151,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     audit = subparser.add_parser("audit", help="Audit one repository; prints the report as JSON.")
     audit.add_argument("--repo", type=Path, required=True)
+    _add_auditor_argument(audit)
 
-    subparser.add_parser("eval", help="Run every fixture eval case (calls the model).")
+    evaluate = subparser.add_parser("eval", help="Run every fixture eval case (calls the model).")
+    _add_auditor_argument(evaluate)
 
     install = subparser.add_parser(
         "install", help="Install or update pods and open a pull request (GitHub App, see README)."
@@ -162,6 +165,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     return parser
+
+
+def _add_auditor_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--auditor",
+        choices=AUDITOR_MODES,
+        default="platform",
+        help="platform: one auditor per detected platform (default); consolidated: one auditor "
+        "for iOS and Android; baseline: rule ids and code search only, no procedure or rule "
+        "descriptions.",
+    )
 
 
 if __name__ == "__main__":
