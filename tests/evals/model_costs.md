@@ -22,19 +22,31 @@ numbers as lower bounds; each Harbor trial records its actual tokens and `cost_u
 `gpt-4o-mini` has not been tried with the auditor's forced first tool call and structured output;
 run one task on it before a full run.
 
-## Planned runs
+## Measured runs
 
-Not run yet. Export the tasks first (`uv run python -m tests.harbor_eval export --suite <suite>
---out harbor-tasks/<suite>`), then per suite:
+Real-world suite only (26 Android tasks, three trials each = 78 audits), `platform` auditor,
+`-n 6`. Tokens are means per audit.
+
+| Model | Date | Input (cached) / output tokens | Per audit (estimate) | 78 audits | Wall time | Passed | Reward | Job |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `gpt-5-nano` | 2026-12-08 | 172,185 (158,989) / 12,801 | $0.0066 ($0.0010) | $0.51 | 23 min | 0.282 | 0.391 | `android-platform-gpt-5-nano` |
+| `gpt-6.2-astra` | 2026-12-08 | 48,144 (22,447) / 1,466 | $0.2732 ($0.1320) | $21.31 | 16 min | 0.244 | 0.575 | `android-platform-gpt-6.2-astra` |
+
+Both overran the estimate: nano took many more turns (one trial hit the 30-turn limit), and astra
+read more and cached less. Astra missed no expected finding; 56 of its 77 false positives are the
+fork's sample AdMob app ID (`ca-app-pub-3940256099942544~3347511713`), which is real but unlisted
+in every case.
+
+## Commands
+
+Export the tasks first (`uv run python -m tests.harbor_eval export --suite <suite>
+--out harbor-tasks/<suite>`), then per suite and model:
 
 ```bash
-# 1. gpt-5-nano, the weakest model (about $0.24 for both suites)
 PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/real-world \
-  -a tests.harbor_eval.agent:CorvintAgent --ak auditor=platform -m openai/gpt-5-nano -k 3 -n 4
-
-# 2. Later: gpt-6.2-astra, the newest flagship (about $30 for both suites, likely more)
-PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/real-world \
-  -a tests.harbor_eval.agent:CorvintAgent --ak auditor=platform -m openai/gpt-6.2-astra -k 3 -n 4
+  -a tests.harbor_eval.agent:CorvintAgent --ak auditor=platform -m openai/gpt-5-nano -k 3 -n 6 \
+  --job-name android-platform-gpt-5-nano
 ```
 
-Repeat with `-p harbor-tasks/fixtures`, and with `--ak auditor=consolidated` to compare auditors.
+Not run yet: `-p harbor-tasks/fixtures`, other models, and `--ak auditor=consolidated` to compare
+auditors.
