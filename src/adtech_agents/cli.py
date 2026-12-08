@@ -16,6 +16,7 @@ import openai
 from agents import AgentsException
 from agents import _debug as agents_debug
 from dotenv import find_dotenv, load_dotenv
+from pydantic import ValidationError
 
 from adtech_agents.agents.max_audit_agent import AUDITOR_MODES
 from adtech_agents.chat_session import ChatSession
@@ -24,7 +25,11 @@ from adtech_agents.context import Context
 from adtech_agents.evals import render_scores, run_suite, save_results
 from adtech_agents.github_app import GitHubError
 from adtech_agents.project_changes import ChangeError
-from adtech_agents.reference_data import ADAPTER_PODS, ReferenceDataError
+from adtech_agents.reference_data import (
+    ADAPTER_PODS,
+    ReferenceDataError,
+    load_reference_data,
+)
 from adtech_agents.step_logger import PROGRESS_LOGGER
 from adtech_agents.tools.inspect_app_project import SDK_POD, UnsupportedProjectError
 from adtech_agents.workflows.audit_max_integration_workflow import audit_max_integration
@@ -77,8 +82,13 @@ def _run(args: argparse.Namespace, ctx: Context) -> int:
             return 0
         case "audit":
             try:
-                report = asyncio.run(audit_max_integration(args.repo, ctx, auditor=args.auditor))
-            except (UnsupportedProjectError, ReferenceDataError) as exc:
+                reference_data = (
+                    load_reference_data(args.reference_data) if args.reference_data else None
+                )
+                report = asyncio.run(
+                    audit_max_integration(args.repo, ctx, reference_data, args.auditor)
+                )
+            except (UnsupportedProjectError, ReferenceDataError, OSError, ValidationError) as exc:
                 logging.error(f"Cannot audit: {exc}")
                 return 1
             print(report.model_dump_json(indent=2))
@@ -151,6 +161,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     audit = subparser.add_parser("audit", help="Audit one repository; prints the report as JSON.")
     audit.add_argument("--repo", type=Path, required=True)
+    audit.add_argument(
+        "--reference-data",
+        type=Path,
+        help="Saved reference data (e.g. tests/evals/reference_data.json) instead of fetching the "
+        "newest versions and SKAdNetwork IDs.",
+    )
     _add_auditor_argument(audit)
 
     evaluate = subparser.add_parser("eval", help="Run every fixture eval case (calls the model).")

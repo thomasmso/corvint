@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from adtech_agents.config import Config
-from adtech_agents.evals import EvalCase, load_cases
+from adtech_agents.evals import load_cases
 from adtech_agents.project_changes import (
     ADMOB_ADAPTER_POD,
     ADMOB_APP_ID_KEY,
@@ -16,6 +16,7 @@ from adtech_agents.project_changes import (
     plan_pod_changes,
 )
 from adtech_agents.reference_data import ADAPTER_PODS, ReferenceData, load_reference_data
+from adtech_agents.scoring import EvalCase
 from adtech_agents.tools.inspect_app_project import SDK_POD, allows_version, inspect_app_project
 from tests.conftest import REFERENCE_DATA, SUITE, MakeRepo
 

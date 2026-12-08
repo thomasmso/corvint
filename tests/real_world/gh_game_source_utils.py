@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from adtech_agents.evals import ExpectedFinding
+from adtech_agents.scoring import ExpectedFinding
 from tests.changes import Change, apply_change
 
 # One bare repository per game, holding only the pinned commits; outside this repository

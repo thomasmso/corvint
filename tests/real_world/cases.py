@@ -10,8 +10,8 @@ plus Android-only defects. Anchors are tab-indented Java, matching the fork's st
 
 from __future__ import annotations
 
-from adtech_agents.evals import ExpectedFinding
 from adtech_agents.rules import RuleId
+from adtech_agents.scoring import ExpectedFinding
 from tests.changes import Change, Edit, WriteFile
 from tests.real_world.gh_game_source_utils import Case, load_games
 

@@ -3,15 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from adtech_agents.evals import (
-    CaseScore,
-    EvalCase,
-    ExpectedFinding,
-    load_cases,
-    save_results,
-    score_case,
-)
+from adtech_agents.evals import load_cases, save_results
 from adtech_agents.schemas import Evidence, Finding
+from adtech_agents.scoring import CaseScore, EvalCase, ExpectedFinding, score_case
 from tests.conftest import SUITE
 
 
