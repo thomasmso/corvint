@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -10,9 +9,13 @@ import pytest
 
 from adtech_agents import cli
 from adtech_agents.max_api.schemas import MaxAccount
-from adtech_agents.max_api.server import make_server
 from tests.real_world.gh_game_source_utils import load_max_app
-from tests.real_world.max_account import ADMOB_APP_IDS, FAKE_SDK_KEY, max_account
+from tests.real_world.max_account import (
+    ADMOB_APP_IDS,
+    FAKE_SDK_KEY,
+    max_account,
+    running_max_api,
+)
 
 API_KEY = "test-api-key"
 LATENCY = 0.2
@@ -25,15 +28,12 @@ def account() -> MaxAccount:
 
 @pytest.fixture(scope="module")
 def client(account: MaxAccount) -> Iterator[httpx.Client]:
-    server = make_server(account, API_KEY, latency_seconds=LATENCY)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    host, port = server.server_address[:2]
     headers = {"Authorization": f"Bearer {API_KEY}"}
-    with httpx.Client(base_url=f"http://{host!s}:{port}", headers=headers) as client:
+    with (
+        running_max_api(account, API_KEY, LATENCY) as url,
+        httpx.Client(base_url=url, headers=headers) as client,
+    ):
         yield client
-    server.shutdown()
-    server.server_close()
 
 
 def test_data_is_the_max_app_of_games_toml(account: MaxAccount) -> None:

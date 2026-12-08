@@ -1,6 +1,7 @@
 """
 `adtech` command line: `chat` with the agent, `audit` one repository, `eval` the fixture suite,
-`install` pods through a pull request, or `max-api serve` the mock MAX API.
+`install` pods through a pull request, `max-api serve` the mock MAX API, or `admon ask` AdMon
+about the MAX account.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from adtech_agents.reference_data import (
 )
 from adtech_agents.step_logger import PROGRESS_LOGGER
 from adtech_agents.tools.inspect_app_project import SDK_POD, UnsupportedProjectError
+from adtech_agents.workflows.ask_admon_workflow import ask_admon
 from adtech_agents.workflows.audit_max_integration_workflow import audit_max_integration
 from adtech_agents.workflows.install_pods_workflow import install_pods
 from adtech_agents.workspace import WorkspaceError
@@ -66,7 +68,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     logging.info(f"Starting {args.command}: args={vars(args)} config={config}")
 
     # TODO: Integrate OpenRouter
-    if args.command in ("audit", "eval", "chat") and not config.OPENAI_API_KEY:
+    if args.command in ("audit", "eval", "chat", "admon") and not config.OPENAI_API_KEY:
         logging.error("OPENAI_API_KEY is not set. Copy .env.example to .env and add your key.")
         return 2
 
@@ -123,6 +125,17 @@ def _run(args: argparse.Namespace, ctx: Context) -> int:
             return 0
         case "max-api":
             return _serve_max_api(args, ctx.config)
+        case "admon":
+            if not ctx.config.MAX_API_KEY:
+                logging.error("MAX_API_KEY is not set: AdMon sends it with every MAX API request.")
+                return 2
+            try:
+                answer = asyncio.run(ask_admon(args.question, ctx, args.max_api, args.model))
+            except (AgentsException, openai.APIError) as exc:
+                logging.error(f"AdMon failed: {exc}")
+                return 1
+            print(answer.model_dump_json(indent=2))
+            return 0
         case _:
             logging.error(f"Unknown command: {args.command}")
             return 2
@@ -224,6 +237,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         help=f"Wait per request (default {Config.MAX_API_LATENCY_SECONDS * 1000:g}).",
     )
+
+    admon = subparser.add_parser("admon", help="AdMon, which reads the MAX account.")
+    admon_commands = admon.add_subparsers(dest="admon_command", required=True)
+    ask = admon_commands.add_parser(
+        "ask", help="Ask a question or check a claim about the account; prints the answer as JSON."
+    )
+    ask.add_argument("question")
+    ask.add_argument("--max-api", help="MAX API URL (default MAX_API_URL or the local mock).")
+    ask.add_argument("--model", help="AdMon's model (default ADMON_MODEL, gpt-5-nano).")
 
     return parser
 

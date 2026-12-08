@@ -261,6 +261,19 @@ Endpoints: `/account` (SDK key), `/apps?platform=&package_name=`, `/apps/{id}`,
 `/apps/{id}/ad_units`, `/apps/{id}/networks`, `/ad_units/{id}`. A 404 means the account has no
 such object. The generated account has a made-up SDK key and AdMob app IDs.
 
+**AdMon** reads the account through this API and answers a question or checks a claim (calls the
+model; its own model, `ADMON_MODEL`, defaults to `gpt-5-nano`):
+
+```bash
+uv run adtech admon ask "Claim: 49cdb15b16042a49 is the Android interstitial ad unit." \
+    --max-api http://127.0.0.1:8765
+```
+
+It prints an answer, a verdict for claims (`true`, `false` or `unknown`) and the account facts it
+used. AdMon never sees the SDK key: its tools return it redacted, and `check_sdk_key` compares a
+key found elsewhere in code. The API key (`MAX_API_KEY`) is sent by the tools, never shown to the
+model.
+
 ## 8. Troubleshooting
 
 | Message | Fix |
@@ -300,7 +313,7 @@ as untrusted data.
 
 ```text
 src/adtech_agents/
-  cli.py                     `adtech chat` / `audit` / `eval` / `install` / `max-api serve`
+  cli.py                     `adtech chat` / `audit` / `eval` / `install` / `max-api serve` / `admon ask`
   chat_session.py            ChatSession: one conversation, shared by every interface
   agents/max_chat_agent.py   the chat agent: loads its text, tool list
   prompts/<locale>/chat.toml the chat agent's text (only `en` so far)
@@ -322,6 +335,9 @@ src/adtech_agents/
   scoring.py                 the grader, shared with the Harbor verifier
   config.py                  settings (model turns, URLs, timeouts, paths)
   max_api/                   the mock MAX API: account schema and HTTP server
+  agents/admon_agent.py      AdMon: reads the MAX account, answers questions and checks claims
+  tools/max_api.py           AdMon's MAX API tools (API key sent in code, SDK key redacted)
+  workflows/ask_admon_workflow.py  one question to AdMon (`adtech admon ask`)
 tests/
   fixtures/                  generated Xcode test apps (fixture data)
   generate_fixtures.py       regenerates them: uv run python -m tests.generate_fixtures

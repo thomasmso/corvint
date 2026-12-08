@@ -25,7 +25,7 @@ MAX_QUERY_CHARS = 60
 PROGRESS_LOGGER = "adtech.progress"
 
 
-class StepLogger(RunHooks[AuditContext]):
+class StepLogger(RunHooks[Any]):
     turn: int
     started: float
 
@@ -33,16 +33,16 @@ class StepLogger(RunHooks[AuditContext]):
         self.turn = 0
         self.started = time.monotonic()
 
-    async def on_agent_start(
-        self, context: AgentHookContext[AuditContext], agent: Agent[Any]
-    ) -> None:
+    async def on_agent_start(self, context: AgentHookContext[Any], agent: Agent[Any]) -> None:
         self.started = time.monotonic()
-        logging.info(f"{agent.name}: started on {context.context.repo_root.name}")
+        subject = context.context
+        where = f" on {subject.repo_root.name}" if isinstance(subject, AuditContext) else ""
+        logging.info(f"{agent.name}: started{where}")
 
     async def on_llm_start(
         self,
-        context: RunContextWrapper[AuditContext],
-        agent: Agent[AuditContext],
+        context: RunContextWrapper[Any],
+        agent: Agent[Any],
         system_prompt: str | None,
         input_items: list[TResponseInputItem],
     ) -> None:
@@ -50,8 +50,8 @@ class StepLogger(RunHooks[AuditContext]):
 
     async def on_llm_end(
         self,
-        context: RunContextWrapper[AuditContext],
-        agent: Agent[AuditContext],
+        context: RunContextWrapper[Any],
+        agent: Agent[Any],
         response: ModelResponse,
     ) -> None:
         usage = response.usage
@@ -62,14 +62,14 @@ class StepLogger(RunHooks[AuditContext]):
         )
 
     async def on_tool_start(
-        self, context: RunContextWrapper[AuditContext], agent: Agent[Any], tool: Tool
+        self, context: RunContextWrapper[Any], agent: Agent[Any], tool: Tool
     ) -> None:
         args = context.tool_arguments if isinstance(context, ToolContext) else ""
         logging.getLogger(PROGRESS_LOGGER).info(describe_tool_call(tool.name, args))
 
     async def on_tool_end(
         self,
-        context: RunContextWrapper[AuditContext],
+        context: RunContextWrapper[Any],
         agent: Agent[Any],
         tool: Tool,
         result: object,
@@ -80,7 +80,7 @@ class StepLogger(RunHooks[AuditContext]):
         logging.info(f"turn {self.turn}  {tool.name}({args}) -> {_summarize(result)}")
 
     async def on_agent_end(
-        self, context: AgentHookContext[AuditContext], agent: Agent[Any], output: Any
+        self, context: AgentHookContext[Any], agent: Agent[Any], output: Any
     ) -> None:
         findings = getattr(output, "findings", None)
         outcome = f"{len(findings)} findings" if findings is not None else "done"
@@ -111,6 +111,14 @@ def describe_tool_call(name: str, arguments: str) -> str:
         case "read_file_lines":
             path = _shown(args.get("path"), MAX_ARGS_CHARS)
             return f"Reading {path}, lines {args.get('start_line')}-{args.get('end_line')}…"
+        case "get_account" | "check_sdk_key":
+            return "Checking the SDK key in the MAX account…"
+        case "find_apps" | "get_app":
+            return "Looking up the app in the MAX account…"
+        case "list_ad_units" | "get_ad_unit":
+            return "Looking up ad units in the MAX account…"
+        case "list_networks":
+            return "Looking up mediation networks in the MAX account…"
         case _:
             return f"Running {name}…"
 
@@ -143,4 +151,11 @@ def _summarize(result: object) -> str:
         return f"{len(data['lines'])} of {data.get('total_lines')} lines"
     if "dependencies" in data:
         return f"{len(data['dependencies'])} AppLovin dependencies"
+    for key in ("apps", "ad_units", "networks"):
+        if isinstance(data.get(key), list):
+            return f"{len(data[key])} {key.replace('_', ' ')}"
+    if data.get("found") is False:
+        return "not in the account"
+    if "matches" in data:
+        return "matches" if data["matches"] else "does not match"
     return f"{len(text)} chars"

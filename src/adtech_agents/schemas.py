@@ -163,3 +163,24 @@ class AuditReport(BaseModel):
     summary: str
     findings: list[Finding]
     rejected_findings: list[RejectedFinding]
+
+
+class AccountFact(BaseModel):
+    tool: str
+    """
+    The AdMon tool that returned it, e.g. `get_ad_unit`.
+    """
+    object_id: str | None
+    """
+    The app or ad unit ID it is about, or `None` for the account itself.
+    """
+    fact: str
+
+
+class AdMonAnswer(BaseModel):
+    answer: str
+    verdict: Literal["true", "false", "unknown"] | None
+    """
+    Set when asked to check a claim; `None` for a plain question.
+    """
+    facts: list[AccountFact]

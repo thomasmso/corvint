@@ -23,6 +23,11 @@ class Config:
     # Model turns per audit before the SDK raises `MaxTurnsExceeded`
     MAX_TURNS: int = 30
 
+    # --- AdMon ---
+    # Its own model, apart from the auditor's (`OPENAI_DEFAULT_MODEL`): the weakest by default.
+    ADMON_MODEL: str = field(default_factory=lambda: os.environ.get("ADMON_MODEL", "gpt-5-nano"))
+    ADMON_MAX_TURNS: int = 15
+
     # --- Chat ---
     # Folder under src/adtech_agents/prompts/ with the chat agent's text (only "en" so far).
     CHAT_LOCALE: str = "en"
@@ -52,6 +57,10 @@ class Config:
     # --- Mock MAX API (`adtech max-api serve`) ---
     MAX_API_HOST: str = "127.0.0.1"
     MAX_API_PORT: int = 8765
+    # Where AdMon's tools send requests
+    MAX_API_URL: str = field(
+        default_factory=lambda: os.environ.get("MAX_API_URL", "http://127.0.0.1:8765")
+    )
     # Wait per request, so the delay shows in a demo; eval runs pass --latency-ms 0.
     MAX_API_LATENCY_SECONDS: float = 5.0
 

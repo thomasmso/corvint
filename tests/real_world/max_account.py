@@ -10,8 +10,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from adtech_agents.max_api.schemas import AdFormat, AdUnit, App, MaxAccount, Network
+from adtech_agents.max_api.server import make_server
 from adtech_agents.rules import PLATFORM_NAMES, Platform
 from tests.real_world.gh_game_source_utils import MaxApp, load_max_app
 
@@ -60,6 +64,24 @@ def max_account(max_app: MaxApp | None = None) -> MaxAccount:
         for ad_format, unit_id in max_app.ad_units[app.platform].items()
     ]
     return MaxAccount(sdk_key=FAKE_SDK_KEY, apps=apps, ad_units=ad_units)
+
+
+@contextmanager
+def running_max_api(
+    account: MaxAccount, api_key: str, latency_seconds: float = 0.0
+) -> Iterator[str]:
+    """
+    Serve `account` on a free local port in a background thread; yields the base URL.
+    """
+    server = make_server(account, api_key, latency_seconds=latency_seconds)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    try:
+        yield f"http://{host!s}:{port}"
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def _ad_format(name: str) -> AdFormat:
