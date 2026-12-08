@@ -14,8 +14,12 @@ from tests.real_world.gh_game_source_utils import (
     Upstream,
     checkout_case,
     is_cached,
+    load_games,
+    load_max_app,
     tree_hash,
 )
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -131,6 +135,38 @@ def test_registered_cases_are_pinned() -> None:
         assert case.upstream.url.startswith("https://github.com/")
         assert len(case.upstream.commit) == 40
         assert case.tree_hash is not None, f"{case.case_id}: record its tree hash"
+
+
+def test_submodules_match_games_toml() -> None:
+    games = load_games()
+    entries = _git(REPO_ROOT, "config", "--file", ".gitmodules", "--get-regexp", r"\.(path|url)$")
+    submodules: dict[str, dict[str, str]] = {}
+    for line in entries.splitlines():
+        key, value = line.split(" ", 1)
+        name, attribute = key.removeprefix("submodule.").rsplit(".", 1)
+        submodules.setdefault(name, {})[attribute] = value
+    assert sorted(s["path"] for s in submodules.values()) == sorted(
+        game.submodule for game in games.values()
+    )
+    urls = {s["path"]: s["url"] for s in submodules.values()}
+    for game in games.values():
+        assert urls[game.submodule] == game.fork, f"{game.name}: .gitmodules url"
+        # The commit recorded in this repository's index, whether or not the submodule is cloned
+        mode, commit = _git(REPO_ROOT, "ls-files", "--stage", game.submodule).split()[:2]
+        assert mode == "160000", f"{game.submodule} is not a submodule"
+        assert commit == game.pinned_commit, f"{game.name}: submodule is not at games.toml's commit"
+
+
+def test_games_toml_commits_are_full_shas() -> None:
+    for game in load_games().values():
+        for commit in (game.base_commit, game.integration_commit):
+            assert commit is None or len(commit) == 40, f"{game.name}: {commit}"
+        assert (game.integration_branch is None) == (game.integration_commit is None)
+        assert game.fork.startswith("https://github.com/")
+        assert game.upstream.startswith("https://github.com/")
+    max_app = load_max_app()
+    assert max_app.android_package.count(".") >= 2
+    assert max_app.ios_bundle_id.count(".") >= 2
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.case_id)

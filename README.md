@@ -261,7 +261,10 @@ tests/
   changes.py                 the text-anchored edits both kinds of cases are made of
   real_world/                cases on open-source apps pinned to a commit, built on demand:
                              uv run python -m tests.real_world list | checkout <case> --out <dir>
+  real_world/games.toml      each game's upstream, fork, commits and build command; the MAX app IDs
   evals/                     cases.jsonl, reference_data.json, ablation.md
+games/                       the forks as git submodules, at the commits in games.toml
+                             (optional: git submodule update --init; the cases fetch on their own)
 ```
 
 ## Development

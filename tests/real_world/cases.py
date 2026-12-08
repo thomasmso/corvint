@@ -1,21 +1,20 @@
 """
-Fixture data: the real-world cases. Each game is pinned to a full commit SHA, and each case
-records the tree hash of its checkout (`python -m tests.real_world verify` prints them).
+Fixture data: the real-world cases. The games and their commits come from `games.toml`, and
+each case records the tree hash of its checkout (`python -m tests.real_world verify` prints
+them).
 """
 
 from __future__ import annotations
 
-from tests.real_world.gh_game_source_utils import Case, Upstream
+from tests.real_world.gh_game_source_utils import Case, load_games
 
-SHATTERED_PIXEL_DUNGEON = Upstream(
-    url="https://github.com/00-Evan/shattered-pixel-dungeon",
-    commit="0fbf411d7e785c4cd99e2459d5361e2c534d65f6",  # v4.0.3
-)
+GAMES = load_games()
+SHATTERED_PIXEL_DUNGEON = GAMES["shattered-pixel-dungeon"]
 
 CASES = [
     Case(
         case_id="spd_android_upstream",
-        upstream=SHATTERED_PIXEL_DUNGEON,
+        upstream=SHATTERED_PIXEL_DUNGEON.base,
         description="Shattered Pixel Dungeon v4.0.3 as published, before the MAX integration.",
         tree_hash="fee1857476288c92ab2f5116e4d11580c048e4dd",
     ),

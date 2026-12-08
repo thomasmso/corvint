@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -23,6 +24,8 @@ from tests.changes import Change, apply_change
 CACHE_DIR = Path(
     os.environ.get("CORVINT_UPSTREAM_CACHE", Path.home() / ".cache" / "corvint" / "upstream")
 )
+
+GAMES_FILE = Path(__file__).with_name("games.toml")
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 
@@ -41,6 +44,62 @@ class Upstream:
         `owner__repo`, e.g. `00-Evan__shattered-pixel-dungeon`.
         """
         return "__".join(self.url.rstrip("/").removesuffix(".git").split("/")[-2:])
+
+
+@dataclass(frozen=True)
+class Game:
+    """
+    One table of `games.toml`.
+    """
+
+    name: str
+    upstream: str
+    fork: str
+    submodule: str
+    base_commit: str
+    engine: str
+    platforms: list[str]
+    build: str
+    integration_branch: str | None = None
+    integration_commit: str | None = None
+
+    @property
+    def base(self) -> Upstream:
+        return Upstream(url=self.fork, commit=self.base_commit)
+
+    @property
+    def integration(self) -> Upstream:
+        if self.integration_commit is None:
+            raise CheckoutError(f"{self.name}: no integration_commit in games.toml yet")
+        return Upstream(url=self.fork, commit=self.integration_commit)
+
+    @property
+    def pinned_commit(self) -> str:
+        """
+        The commit the submodule points at: the integration once it exists, else the base.
+        """
+        return self.integration_commit or self.base_commit
+
+
+@dataclass(frozen=True)
+class MaxApp:
+    """
+    The `[max_app]` table of `games.toml`: the app IDs the MAX account's ad units are registered to.
+    """
+
+    android_package: str
+    ios_bundle_id: str
+
+
+def load_games(path: Path = GAMES_FILE) -> dict[str, Game]:
+    with path.open("rb") as file:
+        tables = tomllib.load(file)["games"]
+    return {name: Game(name=name, **table) for name, table in tables.items()}
+
+
+def load_max_app(path: Path = GAMES_FILE) -> MaxApp:
+    with path.open("rb") as file:
+        return MaxApp(**tomllib.load(file)["max_app"])
 
 
 @dataclass(frozen=True)

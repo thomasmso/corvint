@@ -1,0 +1,24 @@
+# The open-source games the real-world cases are built on, and the MAX app they are built as:
+# the only place their URLs, commits and app IDs are written down. Each fork is a submodule at
+# `submodule`, and `tests/test_real_world.py` checks that `.gitmodules` and the submodule commits
+# match this file.
+#
+#   base_commit         the upstream release the fork starts from, before any MAX code
+#   integration_commit  the clean MAX integration on `integration_branch` of the fork; defect
+#                       cases are edits on top of it. Absent until the integration is pushed.
+
+# The app registered in the MAX account. Ad units only fill for these IDs, so every game is built
+# with them; the SDK key is not here but in ~/.gradle/gradle.properties (`applovinSdkKey`).
+[max_app]
+android_package = "com.revolverolver.fliptrickster"
+ios_bundle_id = "com.revolverolver.flipmania"
+
+[games.shattered-pixel-dungeon]
+upstream = "https://github.com/00-Evan/shattered-pixel-dungeon"
+fork = "https://github.com/thomasmso/shattered-pixel-dungeon"
+submodule = "games/shattered-pixel-dungeon"
+base_commit = "0fbf411d7e785c4cd99e2459d5361e2c534d65f6"  # v4.0.3
+engine = "libGDX"
+platforms = ["android"]
+# Builds as max_app.android_package when `applovinPackageName` is set
+build = "./gradlew :android:assembleDebug"
