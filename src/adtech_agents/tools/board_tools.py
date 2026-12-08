@@ -71,7 +71,8 @@ async def wait_for_reply_tool(
     ctx: RunContextWrapper[Any], message_id: str, timeout_seconds: int
 ) -> str:
     """
-    Wait for the reply to one of your messages.
+    Wait for the reply to one of your messages. If none came in time, the result says whether
+    the other member is still working on it.
 
     Args:
         message_id: The ID post_message returned.
@@ -82,9 +83,21 @@ async def wait_for_reply_tool(
         raise ToolError(f"you posted no message {message_id}")
     timeout = min(max(timeout_seconds, 1), MAX_WAIT_SECONDS)
     found = await seat.board.wait_for(seat.member, timeout, reply_to=message_id)
-    if found is None:
+    if found is not None:
+        return json.dumps({"reply": _shown(found[1])})
+    status = seat.board.status_of(message_id)
+    if status is None:
         return json.dumps({"reply": None, "detail": f"no reply within {timeout} s"})
-    return json.dumps({"reply": _shown(found[1])})
+    return json.dumps(
+        {
+            "reply": None,
+            "status": _shown(status),
+            "detail": (
+                f"no reply within {timeout} s; {status.sender} is still working on "
+                f"{message_id}: call wait_for_reply again to get the reply"
+            ),
+        }
+    )
 
 
 @function_tool(name_override="read_messages", failure_error_function=tool_error)

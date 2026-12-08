@@ -3,19 +3,22 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from agents import Agent, FunctionTool
+from agents.tool_context import ToolContext
 
 from adtech_agents import board as board_module
 from adtech_agents.agents.max_audit_agent import AuditorMode, build_audit_agent
-from adtech_agents.board import Board, BoardError, BoardMessage
+from adtech_agents.board import Board, BoardError, BoardMessage, BoardSeat
 from adtech_agents.config import Config
 from adtech_agents.context import Context
 from adtech_agents.reference_data import load_reference_data
 from adtech_agents.rules import Platform
 from adtech_agents.schemas import AccountFact, AdMonAnswer, AgentOutput
-from adtech_agents.tools.board_tools import with_board
+from adtech_agents.tools.board_tools import wait_for_reply_tool, with_board
 from adtech_agents.tools.common import AuditContext
 from adtech_agents.workflows import audit_max_integration_workflow as workflow
 from adtech_agents.workflows.board_workflow import BoardRun, serve_admon
@@ -66,6 +69,7 @@ def test_board_refuses_empty_unknown_reply_and_overflow(
         await board.post("auditor", "admon", "question", "a")
         for _ in range(3):
             await board.post("auditor", "all", "note", "notes do not count")
+        await board.post("admon", "auditor", "status", "statuses do not count", reply_to="m1")
         await board.post("auditor", "admon", "question", "b")
         with pytest.raises(BoardError, match="full"):
             await board.post("auditor", "admon", "question", "c")
@@ -79,6 +83,7 @@ def test_wait_for_returns_the_reply_or_times_out(tmp_path: Path) -> None:
         question = await board.post("auditor", "admon", "question", "q")
 
         async def answer_later() -> None:
+            await board.post("admon", "auditor", "status", "on it", reply_to=question.id)
             await asyncio.sleep(0.05)
             await board.post("admon", "auditor", "note", "looking it up")
             await board.post("admon", "auditor", "answer", "a", reply_to=question.id)
@@ -93,6 +98,32 @@ def test_wait_for_returns_the_reply_or_times_out(tmp_path: Path) -> None:
     assert isinstance(found, tuple)
     assert found[1].body == "a"
     assert missing is None
+
+
+def test_wait_for_reply_says_when_the_other_member_is_still_working(tmp_path: Path) -> None:
+    async def wait(board: Board, message_id: str) -> dict[str, Any]:
+        args = json.dumps({"message_id": message_id, "timeout_seconds": 1})
+        context = SimpleNamespace(board_seat=BoardSeat(board, "auditor"))
+        tool_ctx = ToolContext(
+            context, tool_name="wait_for_reply", tool_call_id="c1", tool_arguments=args
+        )
+        result: dict[str, Any] = json.loads(
+            await wait_for_reply_tool.on_invoke_tool(tool_ctx, args)
+        )
+        return result
+
+    async def scenario() -> tuple[dict[str, Any], dict[str, Any]]:
+        board = Board(tmp_path / "board.jsonl")
+        await board.post("auditor", "admon", "question", "unseen")
+        await board.post("auditor", "admon", "question", "being looked up")
+        await board.post("admon", "auditor", "status", "Looking this up.", reply_to="m2")
+        return await wait(board, "m1"), await wait(board, "m2")
+
+    unseen, working = asyncio.run(scenario())
+    assert unseen == {"reply": None, "detail": "no reply within 1 s"}
+    assert working["reply"] is None
+    assert working["status"]["body"] == "Looking this up."
+    assert "admon is still working on m2: call wait_for_reply again" in working["detail"]
 
 
 def test_with_board_lists_the_other_members_and_adds_the_tools() -> None:
@@ -182,10 +213,12 @@ def test_audit_with_admon_on_the_board(
     assert [(m.sender, m.recipient, m.kind) for m in messages] == [
         ("auditor", "all", "note"),
         ("auditor", "admon", "claim"),
+        ("admon", "auditor", "status"),
         ("admon", "all", "note"),
         ("admon", "auditor", "verdict"),
     ]
-    note, verdict = messages[2], messages[3]
+    status, note, verdict = messages[2:]
+    assert status.reply_to == "m2"
     assert note.body.startswith("Looking up ad units in the MAX account")
     assert note.waited_ms is not None
     assert verdict.reply_to == "m2"

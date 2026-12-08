@@ -37,6 +37,7 @@ function toBlocks(messages: BoardMessage[]): Block[] {
 export default function RunView({ runId }: { runId: string }) {
   const [record, setRecord] = useState<RunRecord | null>(null);
   const [messages, setMessages] = useState<BoardMessage[]>([]);
+  const [statuses, setStatuses] = useState<Map<string, BoardMessage>>(new Map());
   const [logs, setLogs] = useState<string[]>([]);
   const [report, setReport] = useState<AuditReport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,9 +48,18 @@ export default function RunView({ runId }: { runId: string }) {
     // A reconnect replays the run from the start
     source.addEventListener("open", () => {
       setMessages([]);
+      setStatuses(new Map());
       setLogs([]);
     });
-    source.addEventListener("message", (e) => setMessages((m) => [...m, JSON.parse(e.data)]));
+    source.addEventListener("message", (e) => {
+      const message: BoardMessage = JSON.parse(e.data);
+      // A status is not a reply: it shows on the question's pending bubble
+      if (message.kind === "status" && message.reply_to) {
+        setStatuses((s) => new Map(s).set(message.reply_to!, message));
+      } else {
+        setMessages((m) => [...m, message]);
+      }
+    });
     source.addEventListener("log", (e) => setLogs((l) => [...l.slice(1 - MAX_LOG_LINES), JSON.parse(e.data)]));
     source.addEventListener("status", (e) => setRecord(JSON.parse(e.data)));
     source.addEventListener("end", () => {
@@ -120,7 +130,7 @@ export default function RunView({ runId }: { runId: string }) {
             {messages
               .filter((m) => (m.kind === "question" || m.kind === "claim") && !replies.has(m.id))
               .map((m) => (
-                <Pending key={`p${m.id}`} message={m} running={running} />
+                <Pending key={`p${m.id}`} message={m} status={statuses.get(m.id)} start={start} running={running} />
               ))}
             {running && (
               <div className="small muted row">
@@ -271,8 +281,18 @@ function Bubble({
 }
 
 /** Where the reply to `message` will go: after everything posted since, at the end of the thread. */
-function Pending({ message, running }: { message: BoardMessage; running: boolean }) {
-  const who = NAMES[message.recipient as Member] ?? "Someone";
+function Pending({
+  message,
+  status,
+  start,
+  running,
+}: {
+  message: BoardMessage;
+  status: BoardMessage | undefined;
+  start: string;
+  running: boolean;
+}) {
+  const who = NAMES[(status?.sender ?? message.recipient) as Member] ?? "Someone";
   return (
     <div className={`bubble-row ${message.sender === "admon" ? "" : "right"}`}>
       <div className="bubble-wrap">
@@ -281,10 +301,17 @@ function Pending({ message, running }: { message: BoardMessage; running: boolean
             <>
               <span className="dot pulse" /> {who} is working on {message.id}…
             </>
+          ) : status ? (
+            `No reply to ${message.id}: the audit ended while ${who} was still working on it.`
           ) : (
             `No reply to ${message.id}: the audit ended before ${who} answered.`
           )}
         </div>
+        {status && (
+          <div className="small muted">
+            {who} at +{Math.round(seconds(start, status.timestamp))} s: {status.body}
+          </div>
+        )}
       </div>
     </div>
   );

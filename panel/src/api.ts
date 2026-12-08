@@ -71,7 +71,7 @@ export interface BoardMessage {
   run_id: string;
   sender: Member;
   recipient: Member | "all";
-  kind: "question" | "answer" | "claim" | "verdict" | "note";
+  kind: "question" | "answer" | "claim" | "verdict" | "status" | "note";
   body: string;
   refs: Ref[];
   reply_to: string | null;

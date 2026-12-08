@@ -20,11 +20,15 @@ from pydantic import BaseModel, Field
 
 MemberName = Literal["auditor", "admon", "user"]
 Recipient = MemberName | Literal["all"]
-MessageKind = Literal["question", "answer", "claim", "verdict", "note"]
+MessageKind = Literal["question", "answer", "claim", "verdict", "status", "note"]
+"""
+A `status` says a member is working on the message it replies to; workflows post it, not models.
+It is not a reply: waiting for one goes on until the answer.
+"""
 
 MAX_MESSAGES = 60
 """
-Per run, notes excluded, so a member that never stops posting cannot run up the bill.
+Per run, notes and statuses excluded, so a member that never stops posting cannot run up the bill.
 """
 MAX_NOTES = 1_000
 MAX_BODY_CHARS = 2_000
@@ -113,10 +117,10 @@ class Board:
         reply_to: str | None = None,
         waited_ms: int | None = None,
     ) -> BoardMessage:
-        notes = sum(m.kind == "note" for m in self.messages)
-        if kind == "note" and notes >= MAX_NOTES:
+        notes = sum(m.kind in ("note", "status") for m in self.messages)
+        if kind in ("note", "status") and notes >= MAX_NOTES:
             raise BoardError(f"the board is full ({MAX_NOTES} notes per run)")
-        if kind != "note" and len(self.messages) - notes >= MAX_MESSAGES:
+        if kind not in ("note", "status") and len(self.messages) - notes >= MAX_MESSAGES:
             raise BoardError(f"the board is full ({MAX_MESSAGES} messages per run)")
         if not body.strip():
             raise BoardError("the message body must not be empty")
@@ -143,16 +147,22 @@ class Board:
 
     def read(self, member: MemberName, since: str | None = None) -> list[BoardMessage]:
         """
-        Messages to `member` or to all, from others, after message `since`; notes excluded.
+        Messages to `member` or to all, from others, after message `since`; notes and statuses
+        excluded.
         """
         start = 0
         if since is not None:
             start = next((i + 1 for i, m in enumerate(self.messages) if m.id == since), 0)
-        return [
-            m
-            for m in self.messages[start:]
-            if m.sender != member and m.recipient in (member, "all") and m.kind != "note"
-        ]
+        return [m for m in self.messages[start:] if _is_for(m, member)]
+
+    def status_of(self, message_id: str) -> BoardMessage | None:
+        """
+        The latest status posted about message `message_id`.
+        """
+        return next(
+            (m for m in reversed(self.messages) if m.kind == "status" and m.reply_to == message_id),
+            None,
+        )
 
     async def wait_for(
         self,
@@ -170,9 +180,7 @@ class Board:
         def match() -> tuple[int, BoardMessage] | None:
             for index in range(start, len(self.messages)):
                 m = self.messages[index]
-                if m.sender == member or m.recipient not in (member, "all") or m.kind == "note":
-                    continue
-                if reply_to is None or m.reply_to == reply_to:
+                if _is_for(m, member) and (reply_to is None or m.reply_to == reply_to):
                     return index, m
             return None
 
@@ -182,6 +190,14 @@ class Board:
             except TimeoutError:
                 return None
         return match()
+
+
+def _is_for(message: BoardMessage, member: MemberName) -> bool:
+    return (
+        message.sender != member
+        and message.recipient in (member, "all")
+        and message.kind not in ("note", "status")
+    )
 
 
 @dataclass(frozen=True)

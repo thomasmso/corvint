@@ -48,6 +48,13 @@ async def serve_admon(run: BoardRun, ctx: Context) -> None:
 
 
 async def _answer(message: BoardMessage, seat: BoardSeat, run: BoardRun, ctx: Context) -> None:
+    await seat.board.post(
+        "admon",
+        message.sender,
+        "status",
+        "Looking this up in the MAX account; each account request can take several seconds.",
+        reply_to=message.id,
+    )
     try:
         answer = await ask_admon(
             _as_question(message), ctx, run.max_api_url, run.admon_model, seat=seat
