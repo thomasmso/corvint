@@ -114,20 +114,48 @@ def test_grade_gives_partial_reward_for_a_hit_plus_a_false_positive(
     assert _grade(task, report, tmp_path / "out") == {"reward": 0.5, "passed": 0.0}
 
 
-def test_agent_reads_token_counts_from_the_audit_log(tmp_path: Path) -> None:
+def test_agent_reads_tokens_and_cost_from_the_audit_log(tmp_path: Path) -> None:
     pytest.importorskip("harbor")
+    import litellm
     from harbor.models.agent.context import AgentContext
 
     from tests.harbor_eval.agent import CorvintAgent
 
     (tmp_path / "audit.log").write_text(
-        "[adtech] INFO turn 1  model  100 in / 7 out tokens\n"
+        "[adtech] INFO turn 1  model  1000 in (0 cached) / 70 out tokens\n"
         "[adtech] INFO turn 1  inspect_app_project({}) -> 3 AppLovin dependencies\n"
-        "[adtech] INFO turn 2  model  250 in / 30 out tokens\n"
+        "[adtech] INFO turn 2  model  2500 in (800 cached) / 30 out tokens\n"
     )
+    agent = CorvintAgent(logs_dir=tmp_path, model_name="openai/gpt-5.6-luna")
     context = AgentContext()
-    CorvintAgent(logs_dir=tmp_path).populate_context_post_run(context)
-    assert (context.n_input_tokens, context.n_output_tokens) == (350, 37)
+    agent.populate_context_post_run(context)
+    assert (context.n_input_tokens, context.n_cache_tokens, context.n_output_tokens) == (
+        3500,
+        800,
+        100,
+    )
+    prices = litellm.model_cost["gpt-5.6-luna"]
+    expected = (
+        2700 * prices["input_cost_per_token"]
+        + 800 * prices["cache_read_input_token_cost"]
+        + 100 * prices["output_cost_per_token"]
+    )
+    assert context.cost_usd == pytest.approx(expected, abs=1e-6)
+
+
+def test_agent_leaves_the_cost_empty_for_an_unpriced_model(tmp_path: Path) -> None:
+    pytest.importorskip("harbor")
+    from harbor.models.agent.context import AgentContext
+
+    from tests.harbor_eval.agent import CorvintAgent
+
+    (tmp_path / "audit.log").write_text("turn 1  model  10 in (0 cached) / 1 out tokens\n")
+    context = AgentContext()
+    CorvintAgent(logs_dir=tmp_path, model_name="openai/no-such-model").populate_context_post_run(
+        context
+    )
+    assert context.n_input_tokens == 10
+    assert context.cost_usd is None
 
 
 def test_agent_records_the_model_with_and_without_m(tmp_path: Path) -> None:

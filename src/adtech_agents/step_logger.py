@@ -55,8 +55,10 @@ class StepLogger(RunHooks[AuditContext]):
         response: ModelResponse,
     ) -> None:
         usage = response.usage
+        cached = usage.input_tokens_details.cached_tokens
         logging.info(
-            f"turn {self.turn}  model  {usage.input_tokens} in / {usage.output_tokens} out tokens"
+            f"turn {self.turn}  model  {usage.input_tokens} in ({cached} cached) / "
+            f"{usage.output_tokens} out tokens"
         )
 
     async def on_tool_start(

@@ -6,7 +6,9 @@ Corvint as a Harbor installed agent: installs this checkout into the task contai
     --ak reference_data=<path>                   (default tests/evals/reference_data.json)
     -m openai/<model>                            (default: the openai-agents default model)
 
-The model is always recorded in Harbor's results (`agent_info.model_info`), also without `-m`.
+The model is always recorded in Harbor's results (`agent_info.model_info`), also without `-m`,
+with the token counts from the audit log and their cost in USD at the prices in LiteLLM's model
+table (`litellm.model_cost`, the version pinned in uv.lock; cached input at its own price).
 
 The OpenAI key is OPENAI_API_KEY from `--ae`, the environment or this checkout's `.env`. The
 auditor's fixed task is used; Harbor's instruction is for agents without one.
@@ -22,6 +24,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any, override
 
+import litellm
 from agents.models.default_models import get_default_model
 from dotenv import dotenv_values
 from harbor.agents.installed.base import BaseInstalledAgent
@@ -36,7 +39,7 @@ DEFAULT_REFERENCE_DATA = REPO_ROOT / "tests/evals/reference_data.json"
 REFERENCE_DATA = "/installed-agent/reference_data.json"
 REPORT = "/logs/agent/report.json"
 AUDIT_LOG = "/logs/agent/audit.log"
-_TURN_TOKENS = re.compile(r"turn \d+  model  (\d+) in / (\d+) out tokens")
+_TURN_TOKENS = re.compile(r"turn \d+  model  (\d+) in \((\d+) cached\) / (\d+) out tokens")
 
 
 class CorvintAgent(BaseInstalledAgent):
@@ -119,5 +122,19 @@ class CorvintAgent(BaseInstalledAgent):
         if not log.is_file():
             return
         turns = _TURN_TOKENS.findall(log.read_text(encoding="utf-8", errors="replace"))
-        context.n_input_tokens = sum(int(tokens_in) for tokens_in, _ in turns)
-        context.n_output_tokens = sum(int(tokens_out) for _, tokens_out in turns)
+        tokens_in, cached, tokens_out = (sum(int(turn[i]) for turn in turns) for i in range(3))
+        context.n_input_tokens = tokens_in
+        context.n_cache_tokens = cached
+        context.n_output_tokens = tokens_out
+        context.cost_usd = self._cost(tokens_in, cached, tokens_out)
+
+    def _cost(self, tokens_in: int, cached: int, tokens_out: int) -> float | None:
+        prices = litellm.model_cost.get(self._parsed_model_name or "", {})
+        input_price = prices.get("input_cost_per_token")
+        output_price = prices.get("output_cost_per_token")
+        if input_price is None or output_price is None:
+            self.logger.warning(f"No price for {self._parsed_model_name} in litellm.model_cost")
+            return None
+        cached_price = prices.get("cache_read_input_token_cost", input_price)
+        uncached = tokens_in - cached
+        return round(uncached * input_price + cached * cached_price + tokens_out * output_price, 6)
