@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.changes import ChangeFailed, Edit, WriteFile, apply_change
+from tests.real_world import materialize as materialize_module
+from tests.real_world.cases import CASES
+from tests.real_world.materialize import Case, MaterializeError, Upstream, materialize
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout
+
+
+@pytest.fixture
+def upstream(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Upstream:
+    """
+    A local "upstream" app with two commits; the cases pin the first one.
+    """
+    monkeypatch.setattr(materialize_module, "CACHE_DIR", tmp_path / "cache")
+    origin = tmp_path / "acme" / "puzzle"
+    origin.mkdir(parents=True)
+    _git(origin, "init", "--quiet", "-b", "main")
+    _git(origin, "config", "user.email", "test@example.com")
+    _git(origin, "config", "user.name", "Test")
+    # GitHub allows fetching a commit by SHA; a local repository has to be told to
+    _git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+    (origin / "build.gradle").write_text('dependencies {\n    implementation "gdx"\n}\n')
+    _git(origin, "add", ".")
+    _git(origin, "commit", "--quiet", "-m", "v1")
+    pinned = _git(origin, "rev-parse", "HEAD").strip()
+    (origin / "build.gradle").write_text("changed after the pin\n")
+    _git(origin, "commit", "--quiet", "-am", "v2")
+    return Upstream(url=str(origin), commit=pinned)
+
+
+ADD_SDK = Edit(
+    "build.gradle",
+    '    implementation "gdx"\n',
+    '    implementation "gdx"\n    implementation "com.applovin:applovin-sdk:13.7.0"\n',
+)
+ADS = WriteFile("android/Ads.java", "class Ads {}\n")
+
+
+def test_case_is_built_at_the_pinned_commit_and_removed(upstream: Upstream) -> None:
+    case = Case("puzzle_sdk", upstream, "adds the SDK", [ADD_SDK, ADS])
+    with materialize(case) as root:
+        assert "applovin-sdk:13.7.0" in (root / "build.gradle").read_text()
+        assert (root / "android" / "Ads.java").is_file()
+    assert not root.exists()
+
+
+def test_kept_case_shows_every_change_in_git_diff(upstream: Upstream, tmp_path: Path) -> None:
+    out = tmp_path / "inspect"
+    with materialize(Case("puzzle_sdk", upstream, "adds the SDK", [ADD_SDK, ADS]), out):
+        pass
+    diff = _git(out, "diff")
+    assert '+    implementation "com.applovin:applovin-sdk:13.7.0"' in diff
+    assert "+class Ads {}" in diff
+    with (
+        pytest.raises(MaterializeError, match="not empty"),
+        materialize(Case("again", upstream, "", []), out),
+    ):
+        pass
+
+
+def test_a_change_that_does_not_fit_removes_the_case(upstream: Upstream, tmp_path: Path) -> None:
+    out = tmp_path / "inspect"
+    stale = Edit("build.gradle", "implementation 'gdx'", "")
+    with (
+        pytest.raises(ChangeFailed, match="expected one"),
+        materialize(Case("stale", upstream, "", [stale]), out),
+    ):
+        pass
+    assert not out.exists()
+
+
+def test_the_upstream_is_fetched_once(upstream: Upstream) -> None:
+    case = Case("base", upstream, "", [])
+    with materialize(case):
+        pass
+    repo = materialize_module.CACHE_DIR / f"{upstream.cache_name}.git"
+    assert upstream.cache_name == "acme__puzzle"
+    fetched = (repo / "shallow").read_text()
+    with materialize(case):
+        pass
+    assert (repo / "shallow").read_text() == fetched
+
+
+def test_commits_must_be_full_shas(upstream: Upstream) -> None:
+    short = Upstream(url=upstream.url, commit=upstream.commit[:7])
+    with pytest.raises(MaterializeError, match="full SHA"), materialize(Case("x", short, "")):
+        pass
+
+
+def test_edit_anchor_must_occur_exactly_once(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("load()\nload()\n")
+    with pytest.raises(ChangeFailed, match="found 2"):
+        apply_change(tmp_path, Edit("a.txt", "load()\n"))
+
+
+def test_registered_cases_are_pinned() -> None:
+    ids = [case.case_id for case in CASES]
+    assert len(ids) == len(set(ids))
+    for case in CASES:
+        assert case.upstream.url.startswith("https://github.com/")
+        assert len(case.upstream.commit) == 40

@@ -19,11 +19,11 @@ import plistlib
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from adtech_agents.reference_data import load_reference_data
+from tests.changes import Change, DeleteFile, DeletePlistKey, Edit, WriteFile, apply_change
 from tests.conftest import FIXTURES
 
 REFERENCE_DATA = Path(__file__).resolve().parent / "evals" / "reference_data.json"
@@ -73,35 +73,6 @@ def clean_info_plist(skadnetwork_ids: list[str]) -> dict[str, Any]:
         "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
     }
 
-
-@dataclass(frozen=True)
-class Edit:
-    """
-    Replace `old` (which must occur exactly once) with `new`.
-    """
-
-    file: str
-    old: str
-    new: str = ""
-
-
-@dataclass(frozen=True)
-class WriteFile:
-    file: str
-    content: str
-
-
-@dataclass(frozen=True)
-class DeleteFile:
-    file: str
-
-
-@dataclass(frozen=True)
-class DeletePlistKey:
-    key: str
-
-
-Change = Edit | WriteFile | DeleteFile | DeletePlistKey
 
 # --- Swift ---
 
@@ -192,7 +163,7 @@ SWIFT_DEFECTS: dict[str, list[Change]] = {
             "    @objc private func playTapped() {\n        AdManager.shared.initializeSdk()\n",
         ),
     ],
-    "skadnetwork_missing": [DeletePlistKey("SKAdNetworkItems")],
+    "skadnetwork_missing": [DeletePlistKey(INFO_PLIST, "SKAdNetworkItems")],
     "no_ad_format": [
         DeleteFile(SWIFT_INTERSTITIAL),
         DeleteFile(SWIFT_REWARDED),
@@ -239,7 +210,7 @@ SWIFT_DEFECTS: dict[str, list[Change]] = {
     # AdMob never added: no adapter and no AdMob app ID, so installing it must add both.
     "network_missing_admob": [
         Edit("Podfile", "  pod 'AppLovinMediationGoogleAdapter', '~> 13.9'\n"),
-        DeletePlistKey("GADApplicationIdentifier"),
+        DeletePlistKey(INFO_PLIST, "GADApplicationIdentifier"),
     ],
     "cmp_missing": [
         Edit(
@@ -249,7 +220,7 @@ SWIFT_DEFECTS: dict[str, list[Change]] = {
             '        settings.termsAndPrivacyPolicyFlowSettings.privacyPolicyURL = URL(string: "https://puzzlequest.example.com/privacy")\n'
             '        settings.termsAndPrivacyPolicyFlowSettings.termsOfServiceURL = URL(string: "https://puzzlequest.example.com/terms")\n\n',
         ),
-        DeletePlistKey("NSUserTrackingUsageDescription"),
+        DeletePlistKey(INFO_PLIST, "NSUserTrackingUsageDescription"),
     ],
 }
 
@@ -429,7 +400,7 @@ OBJC_DEFECTS: dict[str, list[Change]] = {
             '    settings.termsAndPrivacyPolicyFlowSettings.privacyPolicyURL = [NSURL URLWithString:@"https://puzzlequest.example.com/privacy"];\n'
             '    settings.termsAndPrivacyPolicyFlowSettings.termsOfServiceURL = [NSURL URLWithString:@"https://puzzlequest.example.com/terms"];\n\n',
         ),
-        DeletePlistKey("NSUserTrackingUsageDescription"),
+        DeletePlistKey(INFO_PLIST, "NSUserTrackingUsageDescription"),
     ],
 }
 
@@ -1153,29 +1124,9 @@ def main() -> None:
                 clean, fixture, ignore=shutil.ignore_patterns("*.xcodeproj", ".DS_Store")
             )
             for change in changes:
-                apply(fixture, change)
+                apply_change(fixture, change)
             generate_xcode_project(fixture)
             print(f"wrote {fixture.relative_to(FIXTURES.parent.parent)}")
-
-
-def apply(fixture: Path, change: Change) -> None:
-    match change:
-        case Edit(file, old, new):
-            path = fixture / file
-            text = path.read_text(encoding="utf-8")
-            if text.count(old) != 1:
-                raise ValueError(f"{fixture.name}/{file}: expected exactly one {old!r}")
-            path.write_text(text.replace(old, new), encoding="utf-8")
-        case WriteFile(file, content):
-            (fixture / file).parent.mkdir(parents=True, exist_ok=True)
-            (fixture / file).write_text(content, encoding="utf-8")
-        case DeleteFile(file):
-            (fixture / file).unlink()
-        case DeletePlistKey(key):
-            path = fixture / INFO_PLIST
-            data = plistlib.loads(path.read_bytes())
-            del data[key]
-            path.write_bytes(plistlib.dumps(data))
 
 
 def generate_xcode_project(fixture: Path) -> None:

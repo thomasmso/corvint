@@ -258,6 +258,9 @@ src/adtech_agents/
 tests/
   fixtures/                  generated Xcode test apps (fixture data)
   generate_fixtures.py       regenerates them: uv run python -m tests.generate_fixtures
+  changes.py                 the text-anchored edits both kinds of cases are made of
+  real_world/                cases on open-source apps pinned to a commit, built on demand:
+                             uv run python -m tests.real_world list | materialize <case> --out <dir>
   evals/                     cases.jsonl, reference_data.json, ablation.md
 ```
 

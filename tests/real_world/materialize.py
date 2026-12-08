@@ -1,0 +1,117 @@
+"""
+Build a real-world case as a directory: the upstream app at its pinned commit, with the case's
+changes applied in order. Used by the evals, by `python -m tests.real_world materialize` for
+inspection, and later by Harbor task images.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from adtech_agents.evals import ExpectedFinding
+from tests.changes import Change, apply_change
+
+# One bare repository per upstream, holding only the pinned commits; outside this repository
+CACHE_DIR = Path(
+    os.environ.get("CORVINT_UPSTREAM_CACHE", Path.home() / ".cache" / "corvint" / "upstream")
+)
+
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+
+
+@dataclass(frozen=True)
+class Upstream:
+    url: str
+    commit: str
+    """
+    Full 40-character SHA, so the fetch is exact and the anchors of every change stay valid.
+    """
+
+    @property
+    def cache_name(self) -> str:
+        """
+        `owner__repo`, e.g. `00-Evan__shattered-pixel-dungeon`.
+        """
+        return "__".join(self.url.rstrip("/").removesuffix(".git").split("/")[-2:])
+
+
+@dataclass(frozen=True)
+class Case:
+    case_id: str
+    upstream: Upstream
+    description: str
+    changes: list[Change] = field(default_factory=list)
+    expected_findings: list[ExpectedFinding] | None = None
+    """
+    `None` for a base that is not scored (e.g. the app before the MAX integration).
+    """
+
+
+class MaterializeError(Exception):
+    pass
+
+
+@contextmanager
+def materialize(case: Case, out: Path | None = None) -> Iterator[Path]:
+    """
+    Yield a git worktree of the upstream commit with the case's changes applied. Without `out` it
+    is a temporary directory, removed afterwards; with `out` it is kept for inspection (`git -C
+    <out> diff` shows every change). A change that does not apply removes it either way.
+    """
+    repo = ensure_upstream(case.upstream)
+    temp = None
+    if out is None:
+        temp = Path(tempfile.mkdtemp(prefix=f"corvint-{case.case_id}-"))
+        target = temp / case.upstream.cache_name.split("__")[-1]
+    else:
+        target = out.resolve()
+        if target.exists() and any(target.iterdir()):
+            raise MaterializeError(f"{target} exists and is not empty")
+    _git(repo, "worktree", "add", "--detach", str(target), case.upstream.commit)
+    keep = False
+    try:
+        for change in case.changes:
+            apply_change(target, change)
+        # So `git diff` also lists the files the case added
+        _git(target, "add", "--intent-to-add", "--all")
+        keep = out is not None
+        yield target
+    finally:
+        if not keep:
+            _git(repo, "worktree", "remove", "--force", str(target))
+            if temp is not None:
+                shutil.rmtree(temp, ignore_errors=True)
+
+
+def ensure_upstream(upstream: Upstream) -> Path:
+    """
+    The cached bare repository for `upstream`, fetching the pinned commit if it is missing.
+    """
+    if not _COMMIT.fullmatch(upstream.commit):
+        raise MaterializeError(f"{upstream.url}: commit must be a full SHA, got {upstream.commit}")
+    repo = CACHE_DIR / f"{upstream.cache_name}.git"
+    if not repo.is_dir():
+        repo.parent.mkdir(parents=True, exist_ok=True)
+        _git(repo.parent, "init", "--quiet", "--bare", repo.name)
+    # Worktrees whose directory was deleted by hand
+    _git(repo, "worktree", "prune")
+    has_commit = subprocess.run(
+        ["git", "cat-file", "-e", f"{upstream.commit}^{{commit}}"], cwd=repo, capture_output=True
+    )
+    if has_commit.returncode != 0:
+        _git(repo, "fetch", "--quiet", "--depth", "1", upstream.url, upstream.commit)
+    return repo
+
+
+def _git(cwd: Path, *args: str) -> None:
+    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise MaterializeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
