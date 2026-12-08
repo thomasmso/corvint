@@ -15,6 +15,10 @@ Write each eval case as a Harbor task directory: a copy of `task_template/`, plu
 
 The agent sees only /app and the instruction; Harbor copies tests/ in after the agent ran.
 `harbor run -a oracle` runs solve.sh instead of an agent and must score 1 on every task.
+
+The `admon` suite is laid out the same way from `admon_template/`, with the case's MAX account at
+environment/max/account.json instead of an app, the question as the instruction, and
+solution/answer.json as the expected answer.
 """
 
 from __future__ import annotations
@@ -26,20 +30,24 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Literal
 
+from adtech_agents.admon_scoring import AdMonCase
 from adtech_agents.evals import load_cases
 from adtech_agents.rules import PLATFORMS, RULES, render_rule_ids
-from adtech_agents.schemas import AgentOutput, Evidence, Finding
+from adtech_agents.schemas import AdMonAnswer, AgentOutput, Evidence, Finding
 from adtech_agents.scoring import ScoredCase
+from tests.harbor_eval.admon_cases import ADMON_CASES, AdMonEvalCase
 from tests.real_world.cases import CASES
 from tests.real_world.gh_game_source_utils import checkout_case
 
-Suite = Literal["fixtures", "real-world"]
-SUITES: tuple[Suite, ...] = ("fixtures", "real-world")
+Suite = Literal["fixtures", "real-world", "admon"]
+SUITES: tuple[Suite, ...] = ("fixtures", "real-world", "admon")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_SUITE = REPO_ROOT / "tests/evals/cases.jsonl"
 SCORING_MODULES = ("rules.py", "schemas.py", "scoring.py")
 TEMPLATE = Path(__file__).with_name("task_template")
+ADMON_TEMPLATE = Path(__file__).with_name("admon_template")
+ADMON_SCORING_MODULES = ("rules.py", "schemas.py", "admon_scoring.py")
 # Template files with `{placeholders}`; the others are copied as they are.
 FILLED = ("task.toml", "instruction.md", "environment/Dockerfile")
 
@@ -49,6 +57,8 @@ def export_suite(suite: Suite, out: Path, case_ids: list[str] | None = None) -> 
     Write one task per scored case of the suite (or only `case_ids`) under `out`.
     """
     out.mkdir(parents=True, exist_ok=True)
+    if suite == "admon":
+        return _export_admon(out, case_ids)
     tasks = []
     for case, app in _cases(suite, set(case_ids) if case_ids else None):
         task = out / case.case_id
@@ -73,13 +83,61 @@ def write_task(task: Path, case: ScoredCase, app: Path, suite: Suite) -> None:
         path.write_text(path.read_text(encoding="utf-8").format(**fill), encoding="utf-8")
     shutil.copytree(app, task / "environment/app", ignore=shutil.ignore_patterns(".git"))
     (task / "tests/case.json").write_text(case.model_dump_json(indent=2) + "\n")
+    _copy_scoring(task, SCORING_MODULES)
+    report = oracle_report(case).model_dump_json(indent=2)
+    (task / "solution/report.json").write_text(report + "\n")
+
+
+def write_admon_task(task: Path, case: AdMonEvalCase) -> None:
+    shutil.copytree(ADMON_TEMPLATE, task, ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+    fill = {
+        "case_id": case.case.case_id,
+        "question": case.case.question,
+        "schema": json.dumps(AdMonAnswer.model_json_schema(), indent=2),
+        "pydantic": version("pydantic"),
+    }
+    for name in FILLED:
+        path = task / name
+        path.write_text(path.read_text(encoding="utf-8").format(**fill), encoding="utf-8")
+    account = task / "environment/max/account.json"
+    account.parent.mkdir(parents=True)
+    account.write_text(case.build_account().model_dump_json(indent=2) + "\n")
+    (task / "tests/case.json").write_text(case.case.model_dump_json(indent=2) + "\n")
+    _copy_scoring(task, ADMON_SCORING_MODULES)
+    answer = oracle_answer(case.case).model_dump_json(indent=2)
+    (task / "solution/answer.json").write_text(answer + "\n")
+
+
+def oracle_answer(case: AdMonCase) -> AdMonAnswer:
+    """
+    An answer with the expected verdict that states every value it must mention.
+    """
+    return AdMonAnswer(
+        answer=" ".join(["The case's expected answer.", *case.must_mention]),
+        verdict=case.verdict,
+        facts=[],
+    )
+
+
+def _copy_scoring(task: Path, modules: tuple[str, ...]) -> None:
     package = task / "tests/adtech_agents"
     package.mkdir()
     (package / "__init__.py").write_text("")
-    for module in SCORING_MODULES:
+    for module in modules:
         shutil.copy(REPO_ROOT / "src/adtech_agents" / module, package / module)
-    report = oracle_report(case).model_dump_json(indent=2)
-    (task / "solution/report.json").write_text(report + "\n")
+
+
+def _export_admon(out: Path, case_ids: list[str] | None) -> list[Path]:
+    tasks = []
+    for case in ADMON_CASES:
+        if case_ids and case.case.case_id not in case_ids:
+            continue
+        task = out / case.case.case_id
+        if task.exists():
+            shutil.rmtree(task)
+        write_admon_task(task, case)
+        tasks.append(task)
+    return tasks
 
 
 def oracle_report(case: ScoredCase) -> AgentOutput:
@@ -112,7 +170,9 @@ def oracle_report(case: ScoredCase) -> AgentOutput:
     )
 
 
-def _cases(suite: Suite, only: set[str] | None) -> Iterator[tuple[ScoredCase, Path]]:
+def _cases(
+    suite: Literal["fixtures", "real-world"], only: set[str] | None
+) -> Iterator[tuple[ScoredCase, Path]]:
     if suite == "fixtures":
         for eval_case in load_cases(FIXTURE_SUITE):
             if only is None or eval_case.case_id in only:

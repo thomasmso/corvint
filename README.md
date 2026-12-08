@@ -190,7 +190,19 @@ so run it once per `--ak auditor=…` to compare auditors; `-m openai/<model>` p
 Each trial records the model, its tokens and `cost_usd`; `tests/evals/model_costs.md` estimates
 the cost per model and lists the planned model runs.
 Results go to `jobs/` (`harbor view jobs`); each trial keeps the report, the audit log and the
-verifier's `score.json` with the misses and false positives. The task instruction lists the rule
+verifier's `score.json` with the misses and false positives.
+
+`--suite admon` exports the AdMon suite (`tests/harbor_eval/admon_cases.py`): 20 questions and
+claims about the MAX account, some on a changed account (an ad unit or network disabled), each
+with an exact answer. The task holds the account instead of an app; `AdMonAgent` starts the mock
+MAX API on it in the container and asks AdMon. The reward is the share of the case's checks that
+pass (the verdict of a claim, values the answer must state, the SDK key it must not reveal):
+
+```bash
+uv run python -m tests.harbor_eval export --suite admon --out harbor-tasks/admon
+PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/admon \
+    -a tests.harbor_eval.agent:AdMonAgent -m openai/gpt-5-nano -k 3 -n 8
+``` The task instruction lists the rule
 ids and the report format, so other Harbor agents can be scored on the same tasks.
 
 ## 6. Optional: pull requests through a GitHub App
@@ -333,6 +345,7 @@ src/adtech_agents/
   rules.py                   rule ids and per-platform wording, shared by prompts and evaluation
   evals.py                   fixture evaluation runner (`adtech eval`)
   scoring.py                 the grader, shared with the Harbor verifier
+  admon_scoring.py           AdMon's grader (verdict, required values, leaks)
   config.py                  settings (model turns, URLs, timeouts, paths)
   max_api/                   the mock MAX API: account schema and HTTP server
   agents/admon_agent.py      AdMon: reads the MAX account, answers questions and checks claims
@@ -349,6 +362,7 @@ tests/
   evals/                     cases.jsonl, reference_data.json, ablation.md
   harbor_eval/               Harbor task export and installed agent; task_template/ holds each
                              task's test.sh, grade.py (verifier), solve.sh (oracle), Dockerfile
+  harbor_eval/admon_cases.py the AdMon suite; admon_template/ is its task template
 games/                       the forks as git submodules, at the commits in games.toml
                              (optional: git submodule update --init; the cases fetch on their own)
 ```
