@@ -72,7 +72,7 @@ def inspect_android_project(
     gradle_files = [f for f in files if PurePosixPath(f).name in _GRADLE_FILE_NAMES]
     property_files = [f for f in files if PurePosixPath(f).name == "gradle.properties"]
     catalog_files = [f for f in files if f.endswith(".versions.toml")]
-    contents = {f: _code(read_text(root / f) or "") for f in gradle_files}
+    contents = {f: strip_comments(read_text(root / f) or "") for f in gradle_files}
     properties = {f: read_text(root / f) or "" for f in property_files}
     catalog = _VersionCatalog.load(root, catalog_files)
 
@@ -80,7 +80,7 @@ def inspect_android_project(
         if version is None or "$" not in version:
             return version
         match = _VARIABLE_RE.match(version)
-        return _lookup(match.group(1), contents, properties) if match else None
+        return lookup_variable(match.group(1), contents, properties) if match else None
 
     dependencies: list[GradleDependency] = []
     build_config_fields: list[BuildConfigField] = []
@@ -167,7 +167,7 @@ def _declared(line: str, catalog: _VersionCatalog) -> list[tuple[str, str | None
     return []
 
 
-def _lookup(name: str, contents: dict[str, str], properties: dict[str, str]) -> str | None:
+def lookup_variable(name: str, contents: dict[str, str], properties: dict[str, str]) -> str | None:
     """
     The single value assigned to `name` anywhere in the build: `name = '13.7.1'` in an `ext`
     block, `ext.name = ...`, `def`/`val name = ...`, `extra["name"] = ...`, `name: '13.7.1'` in
@@ -275,7 +275,7 @@ def _parse_manifest(root: Path, file: str) -> AndroidManifest | None:
     )
 
 
-def _code(text: str) -> str:
+def strip_comments(text: str) -> str:
     """
     Gradle source with `//` and `/* */` comments blanked, keeping line numbers.
     """

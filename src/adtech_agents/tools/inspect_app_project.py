@@ -3,7 +3,8 @@ Project inspection, run by our code before the auditor starts: which platforms t
 is (iOS, Android or both), and per platform the facts the auditor gets from `inspect_app_project`.
 
 iOS: Podfiles and their AppLovin MAX CocoaPods dependencies, and the AppLovin-relevant keys of each
-`Info.plist`. Android: see `android_project`. Versions are the constraints exactly as written and
+`Info.plist`; for Java apps built with RoboVM, see `robovm_project`. Android: see
+`android_project`. Versions are the constraints exactly as written and
 never inferred. The newest SDK versions and AppLovin's SKAdNetwork IDs come from `ReferenceData`,
 not from the repository.
 """
@@ -25,6 +26,7 @@ from adtech_agents.schemas import Dependency, InfoPlist, IosProjectInfo, Project
 from adtech_agents.tools.android_project import inspect_android_project, is_android_project
 from adtech_agents.tools.code_search import iter_files, read_text
 from adtech_agents.tools.common import AuditContext, tool_error
+from adtech_agents.tools.robovm_project import inspect_robovm_module, robovm_modules
 
 UNITY_PROJECT_MARKER = "ProjectSettings/ProjectVersion.txt"
 SDK_POD = "AppLovinSDK"
@@ -36,7 +38,9 @@ _CONSTRAINT_RE = re.compile(r"^(~>|>=|<=|!=|=|>|<)?\s*(\d+(?:\.\d+)*)$")
 TOOL_DESCRIPTIONS: dict[Platform, str] = {
     "ios": (
         "Detected platform; Podfile paths and AppLovin pods (version constraints exactly as "
-        "written, and for AppLovinSDK whether the constraint allows latest_sdk_version); and per "
+        "written, and for AppLovinSDK whether the constraint allows latest_sdk_version), or for "
+        "RoboVM apps (robovm true) the robopods-applovinsdk-ios binding in the Gradle build and "
+        "the AppLovin frameworks robovm.xml links; and per "
         "Info.plist whether AppLovinSdkKey, NSUserTrackingUsageDescription and "
         "GADApplicationIdentifier are set, how many SKAdNetwork IDs it lists and which of "
         "AppLovin's are missing. Call this first."
@@ -112,6 +116,8 @@ def inspect_app_project(root: Path, config: Config, reference: ReferenceData) ->
     projects: list[ProjectInfo] = []
     if any(PurePosixPath(f).name == "Podfile" or ".xcodeproj/" in f for f in files):
         projects.append(inspect_ios_project(root, files, reference))
+    elif modules := robovm_modules(root, files):
+        projects.append(inspect_robovm_project(root, files, modules, reference))
     if is_android_project(files):
         projects.append(inspect_android_project(root, files, reference.latest_android_sdk_version))
     if not projects:
@@ -139,6 +145,32 @@ def inspect_ios_project(root: Path, files: list[str], reference: ReferenceData) 
         dependencies=dependencies,
         info_plists=info_plists,
         latest_sdk_version=reference.latest_sdk_version,
+    )
+
+
+def inspect_robovm_project(
+    root: Path, files: list[str], modules: list[str], reference: ReferenceData
+) -> IosProjectInfo:
+    dependency_files: list[str] = []
+    dependencies: list[Dependency] = []
+    info_plists: list[InfoPlist] = []
+    for module in modules:
+        module_files, module_dependencies, plist_paths = inspect_robovm_module(
+            root, files, module, reference.latest_sdk_version
+        )
+        dependency_files.extend(module_files)
+        dependencies.extend(module_dependencies)
+        for path in plist_paths:
+            info_plist = _parse_info_plist(root, path, reference.skadnetwork_ids)
+            if info_plist is not None:
+                info_plists.append(info_plist)
+
+    return IosProjectInfo(
+        dependency_files=dependency_files,
+        dependencies=dependencies,
+        info_plists=info_plists,
+        latest_sdk_version=reference.latest_sdk_version,
+        robovm=True,
     )
 
 

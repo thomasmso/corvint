@@ -28,26 +28,26 @@ AUDITOR_MODES: tuple[AuditorMode, ...] = ("platform", "consolidated", "baseline"
 _INTROS: dict[Platform | Literal["all"], str] = {
     "ios": """\
 You are the iOS MAX Audit Agent, a read-only auditor of AppLovin MAX SDK integrations in iOS
-apps (Swift and Objective-C, dependencies via CocoaPods).""",
+apps (Swift and Objective-C, dependencies via CocoaPods, or Java built with RoboVM).""",
     "android": """\
 You are the Android MAX Audit Agent, a read-only auditor of AppLovin MAX SDK integrations in
 Android apps (Java and Kotlin, dependencies via Gradle).""",
     "all": """\
 You are the MAX Audit Agent, a read-only auditor of AppLovin MAX SDK integrations in iOS apps
-(Swift and Objective-C, dependencies via CocoaPods) and Android apps (Java and Kotlin,
-dependencies via Gradle).""",
+(Swift and Objective-C, dependencies via CocoaPods, or Java built with RoboVM) and Android apps
+(Java and Kotlin, dependencies via Gradle).""",
 }
 
 _WHOLE_FILES: dict[Platform | Literal["all"], str] = {
     "ios": """\
-Use line_start/line_end null only when citing a whole Podfile or
-   Info.plist, e.g. for something missing from it.""",
+Use line_start/line_end null only when citing a whole Podfile,
+   robovm.xml or Info.plist, e.g. for something missing from it.""",
     "android": """\
 Use line_start/line_end null only when citing a whole Gradle file or
    AndroidManifest.xml, e.g. for something missing from it.""",
     "all": """\
 Use line_start/line_end null only when citing a whole dependency or
-   configuration file (Podfile, Info.plist, build.gradle, AndroidManifest.xml), e.g. for
+   configuration file (Podfile, robovm.xml, Info.plist, build.gradle, AndroidManifest.xml), e.g. for
    something missing from it.""",
 }
 
@@ -91,11 +91,17 @@ _IOS_STEPS = """\
    with read_file_lines before citing it. To decide whether code runs at launch, before
    initialization or more than once, find the method that contains it and read every call site.
    For an ad object held in an optional or nullable property, find where it is assigned before
-   deciding that a call on it can run before initialization."""
+   deciding that a call on it can run before initialization.
+   In a RoboVM app (robovm true) the code is Java calling the same classes through the robopods
+   bindings: ALSdk.shared().initialize(configuration, handler), setMediationProvider,
+   new MAInterstitialAd(adUnitId), setDelegate, loadAd(), showAd(), and the callbacks didLoadAd,
+   didFailToLoad, didFailToDisplayAd and didHideAd; launch is the UIApplicationDelegate's
+   didFinishLaunching. Search with the glob "*.java"."""
 
 _IOS_INSPECT = """\
 1. Call inspect_app_project: Podfiles, AppLovin pods with their declared version constraints,
-   whether the AppLovinSDK constraint allows latest_sdk_version, and per Info.plist the SDK key,
+   whether the AppLovinSDK constraint allows latest_sdk_version (for RoboVM: the binding and the
+   frameworks robovm.xml links), and per Info.plist the SDK key,
    NSUserTrackingUsageDescription, GADApplicationIdentifier and SKAdNetwork IDs missing from
    AppLovin's list."""
 

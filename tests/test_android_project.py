@@ -229,7 +229,7 @@ def test_shattered_pixel_dungeon_cases(case_id: str, check: object) -> None:
         pytest.skip(f"{case.upstream.url} is not cached; `python -m tests.real_world verify`")
     with checkout_case(case) as root:
         projects = inspect_app_project(root, Config(), SNAPSHOT)
-    # The game's RoboVM iOS module has an Info.plist but no Podfile or Xcode project
+    # The game's RoboVM iOS module does not use MAX, so it is not an iOS project to audit
     [info] = projects
     assert isinstance(info, AndroidProjectInfo)
     assert {d.name for d in info.dependencies} == {

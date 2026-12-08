@@ -98,7 +98,8 @@ RULES: tuple[Rule, ...] = (
         "AppLovin SDK older than the newest release",
         RuleText(
             "inspect_app_project reports allows_latest_version false for AppLovinSDK: its Podfile "
-            "constraint excludes latest_sdk_version.",
+            "constraint excludes latest_sdk_version (in a RoboVM app, for the "
+            "robopods-applovinsdk-ios binding: the SDK version it wraps is older).",
             "allows_latest_version is true or null. Never judge versions yourself.",
             "'AppLovinSDK'",
         ),
@@ -116,7 +117,8 @@ RULES: tuple[Rule, ...] = (
         "SDK never initialized",
         RuleText(
             "MAX pods are present but project source never initializes the SDK "
-            "(ALSdk.shared().initialize(with:...) in Swift, or the Objective-C equivalent).",
+            "(ALSdk.shared().initialize(with:...) in Swift, or the Objective-C or RoboVM Java "
+            "equivalent).",
             "An initialization call exists anywhere in project source.",
             "'ios'",
         ),
@@ -204,7 +206,8 @@ RULES: tuple[Rule, ...] = (
         "high",
         "AdMob app ID missing for the Google adapter",
         RuleText(
-            "AppLovinMediationGoogleAdapter is in the Podfile but inspect_app_project reports "
+            "AppLovinMediationGoogleAdapter is in the Podfile (or robovm.xml) but "
+            "inspect_app_project reports "
             "admob_app_id_present false for the app's Info.plist (no GADApplicationIdentifier): "
             "the app crashes at launch.",
             "The adapter is not declared, or GADApplicationIdentifier is set (any value).",
@@ -362,7 +365,8 @@ RULES: tuple[Rule, ...] = (
         "medium",
         "Baseline mediation adapter missing",
         RuleText(
-            "The Podfile lacks a baseline mediation adapter: AppLovinMediationGoogleAdapter "
+            "The Podfile (or robovm.xml) lacks a baseline mediation adapter: "
+            "AppLovinMediationGoogleAdapter "
             "(Google AdMob) or AppLovinMediationUnityAdsAdapter (Unity Ads). One finding per "
             "missing adapter.",
             "Both adapters are declared. Never claim revenue impact.",

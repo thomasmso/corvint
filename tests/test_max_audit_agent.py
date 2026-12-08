@@ -32,7 +32,7 @@ def _instructions(agent: Agent[AuditContext]) -> str:
 @pytest.mark.parametrize(
     ("platform", "own", "other"),
     [
-        ("ios", ["MAX-SKADNETWORK-MISSING", "didHide", "*.swift"], ["onAdHidden", "*.java"]),
+        ("ios", ["MAX-SKADNETWORK-MISSING", "didHide", "*.swift"], ["onAdHidden", "setListener"]),
         ("android", ["MAX-STALE-ACTIVITY", "onAdHidden", "*.java"], ["didHide", "SKAdNetwork"]),
     ],
 )

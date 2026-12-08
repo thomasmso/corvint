@@ -62,13 +62,22 @@ class IosProjectInfo(BaseModel):
     platform: Literal["ios"] = "ios"
     dependency_files: list[str]
     """
-    `Podfile` paths.
+    `Podfile` paths, or for RoboVM the module's Gradle build and `robovm.xml`.
     """
-    dependencies: list[Dependency]
+    dependencies: list[GradleDependency | Dependency]
+    """
+    Pods; for RoboVM the robopods-applovinsdk-ios binding (a Gradle dependency, whose
+    `allows_latest_version` compares the AppLovinSDK version it wraps) and the AppLovin frameworks
+    `robovm.xml` links, which have no version.
+    """
     info_plists: list[InfoPlist]
     latest_sdk_version: str
     """
     Newest published `AppLovinSDK` (reference data fetched by our code, not from the repo).
+    """
+    robovm: bool = False
+    """
+    A Java app built with RoboVM, calling MAX through the robopods-applovinsdk-ios bindings.
     """
 
 
