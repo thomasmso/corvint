@@ -27,11 +27,13 @@ RuleId = Literal[
     "MAX-NETWORK-MISSING",
     # Privacy
     "MAX-CMP-MISSING",
-    # Android (only in the real-world cases so far; not in RULES until the Android auditor exists)
+    # Only in the real-world cases so far; not in RULES until the Android auditor exists
+    # (MAX-DUPLICATE-AD-UNIT applies to iOS too)
     "MAX-ADMOB-APP-ID-MISSING",
     "MAX-AD-SHOW-MISSING",
     "MAX-STALE-ACTIVITY",
     "MAX-DEBUG-IN-RELEASE",
+    "MAX-DUPLICATE-AD-UNIT",
     # Anything else
     "MAX-OTHER",
 ]

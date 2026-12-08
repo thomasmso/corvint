@@ -36,7 +36,11 @@ def _expect(rule_id: RuleId, files: list[str], subject: str | None = None) -> Ex
 
 
 def _spd(
-    case_id: str, description: str, changes: list[Change], expected: list[ExpectedFinding]
+    case_id: str,
+    description: str,
+    changes: list[Change],
+    expected: list[ExpectedFinding],
+    acceptable: list[ExpectedFinding] | None = None,
 ) -> Case:
     return Case(
         case_id=f"spd_android_max_{case_id}",
@@ -44,39 +48,40 @@ def _spd(
         description=description,
         changes=changes,
         expected_findings=expected,
-        acceptable_findings=[KEY_FROM_BUILD_PROPERTY],
+        acceptable_findings=[KEY_FROM_BUILD_PROPERTY, *(acceptable or [])],
         tree_hash=SPD_TREE_HASHES.get(case_id),
     )
 
 
 # Printed by `python -m tests.real_world verify`
 SPD_TREE_HASHES = {
-    "clean": "53141009e97c2b105496bc566705d7d65bc19bdd",
-    "sdk_outdated": "f58267519cecf6cf42b70489210e352a6a974dc1",
-    "mediation_provider_missing": "58ec1599a155af7ae1bc6db1eac1ce52a1426fd0",
-    "sdk_key_missing": "452712e30a4fddc8a774ce9590a7c31c763b6316",
-    "init_not_at_launch": "a9f7a26a5a9794eb9e7a0aa0cc89cf7234e8ebee",
-    "no_ad_format": "8517726216d911fdc85404116a05debca724e7ed",
-    "ad_load_missing": "f41c95c6b16a648e2e5efc3c1f6062b95439ca26",
-    "ad_delegate_missing": "d33dd27b9853ac59d5a59dbe1f12ffcfb113eaf3",
-    "ad_reload_missing_on_hide": "b93f296f54fbc52b746a6280811923ca09fc2a2e",
-    "ad_reload_missing_on_display_fail": "7335c98da543492bc95ab8da14fa38dee026e3f7",
-    "ad_reload_missing_on_load_fail": "7e0a6c977e2e8ec698ddec3439751513d0695c69",
-    "load_before_init": "2491645c38e881ccbe0f8f624b0d44e5422fa13b",
-    "network_missing": "0c26473e082d9317348a1f6d9692ba181cc75795",
-    "network_missing_admob": "a513019f202577cb0e187dc77cfd04af38004f44",
-    "cmp_missing": "3bcafc2881197b43acc4b4fe221c4fb57fd9c772",
-    "clean_ump_consent": "24e17a9ab1e30cf4337ffaf6c67753a673439506",
-    "decoy_commented_load": "8a3f80d442980d1438bb0dd6678ff8199fe51df4",
-    "decoy_dead_reload": "f8862455a8420a269ce04b550d206e5b5517f73d",
-    "decoy_sample_code": "eeaf88224a72bda569de48423a1dfb0b70be4675",
-    "multi_gradle_and_privacy": "b0f1a0905e88548a7113775c94b03986a6174c9e",
-    "multi_init_config": "cac496d7cc8cb1b646b74fae5e112f6ec2f80e12",
-    "multi_ad_lifecycle": "67d0071b36fd23d2096060b1f50ef1e735560520",
-    "admob_app_id_missing": "35815a1d756ff8e013cb59b88a76bf7b79379482",
-    "ad_show_missing": "0093ce9e6fc5afc8e610b035b3d90d435bbd382d",
-    "stale_activity": "52043bd91db22b6adedebfc1487ba6d74d262e26",
-    "debug_in_release": "0e7aea65c6604b9ec38bda6125c983c932f45776",
+    "clean": "045fbc92f05ea2ac7c8573241578e2a36fd5bafb",
+    "sdk_outdated": "bcf9d0e7d888af2cfe6ae104936e8b3a850e8ed1",
+    "mediation_provider_missing": "9fe5370ae9b71893f9804b753e3bb73e2cb7d86a",
+    "sdk_key_missing": "0dd53adcdc790ecfacbf5c0e83b5f294babdcc43",
+    "init_not_at_launch": "7a09f5e0d84bdb02f94d35057065acb704564ada",
+    "no_ad_format": "739e2169bd7a5e80c52e8db1cf4523fd4cefec0a",
+    "ad_load_missing": "0262bcbeb09804ba4bd8abd96971226da5a089a9",
+    "ad_delegate_missing": "8a5ec257dd6ca35f50b1152686c2c94a23c0437e",
+    "ad_reload_missing_on_hide": "6066ad6b6fd95ddbc067b588fb20ade790753c9c",
+    "ad_reload_missing_on_display_fail": "8f2e37f447919c567720f3f173e1a5747bd879c2",
+    "ad_reload_missing_on_load_fail": "59957c372ae56ed109ab813d77dc5f03582da739",
+    "load_before_init": "b7f4ef8c8796ae17830e1cf915f8627296d84570",
+    "network_missing": "c0b10fd35156066035d10a17166827e4ea75d927",
+    "network_missing_admob": "2a596bf17819dde08b9e77d2f5f1d13d53a11bfa",
+    "cmp_missing": "6fef93e18c7836e246c7bcfc08ac6847a65d4f6a",
+    "clean_ump_consent": "aaa315c47417bc447c238c1136845d02d19b21b1",
+    "decoy_commented_load": "329546023d2417138a8e5d01d1ea64135f8c6960",
+    "decoy_dead_reload": "e4519057737276cef2e3e9592f05a9bbd15e6200",
+    "decoy_sample_code": "d189a6f6dd725a922d2f3f252f44cd5853aaf64d",
+    "multi_gradle_and_privacy": "1d94d1db4f37fccea734ba2cd96c0578ff568cc6",
+    "multi_init_config": "342cecefd47bf4a6705322b3dd7e3ee3f2bcdbdc",
+    "multi_ad_lifecycle": "b9b09f4c13d20a18819921d0382a56a9ec00be72",
+    "admob_app_id_missing": "119abda79c680e1dcad8209418d13e14dd5873d4",
+    "ad_show_missing": "379d5ce9fdd34b56f63ec2d6cd35afe43726bf2c",
+    "stale_activity": "5b16ef4ffdeb3c3654506e041580edea6e5eecd6",
+    "debug_in_release": "a9fdc523d4024ae644161d34f390c0bd1fc3fec3",
+    "duplicate_ad_unit": "fad91f67462a02d53d31fe8b8523d2cad106e921",
 }
 
 
@@ -105,54 +110,40 @@ NO_CONSENT_FLOW = Edit(
     "AppLovinSdkConfiguration.ConsentFlowUserGeography.GDPR);\n"
     "\t\t}\n\n",
 )
-FLOORS_NEVER_LOADED = Edit(
-    ADS,
-    "\t\t\tbetweenFloorsStarted = true;\n\t\t\tbetweenFloors.load();\n",
-    "\t\t\tbetweenFloorsStarted = true;\n",
+FIRST_LOAD = (
+    "\t\t\tinterstitial = new MaxInterstitialAd(BuildConfig.APPLOVIN_INTERSTITIAL_AD_UNIT_ID);\n"
+    "\t\t\tinterstitial.setListener(this);\n"
+    "\t\t\tinterstitial.loadAd();\n"
+)
+FIRST_LOAD_MISSING = Edit(
+    ADS, FIRST_LOAD, FIRST_LOAD.removesuffix("\t\t\tinterstitial.loadAd();\n")
 )
 NO_RELOAD_ON_HIDE = Edit(
     ADS,
-    "public void onAdHidden(MaxAd maxAd) {\n\t\t\tfinished();\n",
-    "public void onAdHidden(MaxAd maxAd) {\n\t\t\tready = false;\n\t\t\tif (once) finished();\n",
+    "public void onAdHidden(MaxAd maxAd) {\n\t\tready = false;\n\t\tinterstitial.loadAd();\n",
+    "public void onAdHidden(MaxAd maxAd) {\n\t\tready = false;\n",
 )
 NO_RELOAD_ON_DISPLAY_FAIL = Edit(
     ADS,
-    "public void onAdDisplayFailed(MaxAd maxAd, MaxError error) {\n\t\t\tfinished();\n",
     "public void onAdDisplayFailed(MaxAd maxAd, MaxError error) {\n"
-    "\t\t\tready = false;\n\t\t\tif (once) finished();\n",
+    "\t\tready = false;\n\t\tinterstitial.loadAd();\n",
+    "public void onAdDisplayFailed(MaxAd maxAd, MaxError error) {\n\t\tready = false;\n",
 )
 NO_RETRY_ON_LOAD_FAIL = Edit(
     ADS,
-    "\t\t\t//retry with exponential backoff, up to 64 seconds\n"
-    "\t\t\tretryAttempt = Math.min(retryAttempt + 1, MAX_RETRY_EXPONENT);\n"
-    "\t\t\tlong delayMs = TimeUnit.SECONDS.toMillis(1L << retryAttempt);\n"
-    "\t\t\thandler.postDelayed(() -> {\n"
-    "\t\t\t\tif (!once || Ads.onLaunchScreen()) ad.loadAd();\n"
-    "\t\t\t\telse                               finished();\n"
-    "\t\t\t}, delayMs);\n",
-    "\t\t\tif (once) finished();\n",
+    "\t\t//retry with exponential backoff, up to 64 seconds\n"
+    "\t\tretryAttempt = Math.min(retryAttempt + 1, MAX_RETRY_EXPONENT);\n"
+    "\t\tlong delayMs = TimeUnit.SECONDS.toMillis(1L << retryAttempt);\n"
+    "\t\thandler.postDelayed(() -> interstitial.loadAd(), delayMs);\n",
 )
-# Creates the ads and loads the launch ad before initialize instead of in its callback
+# Creates and loads the interstitial before initialize instead of in its callback
 LOAD_BEFORE_INIT = [
+    Edit(ADS, FIRST_LOAD),
     Edit(
         ADS,
-        "\t\tsdk.initialize(config.build(), sdkConfig -> {\n"
-        "\t\t\tlaunch = new Interstitial(BuildConfig.APPLOVIN_LAUNCH_AD_UNIT_ID, "
-        '"launch", true);\n'
-        "\t\t\tbetweenFloors = new Interstitial(BuildConfig.APPLOVIN_BETWEEN_FLOORS_AD_UNIT_ID, "
-        '"between_floors", false);\n',
-        "\t\tlaunch = new Interstitial(BuildConfig.APPLOVIN_LAUNCH_AD_UNIT_ID, "
-        '"launch", true);\n'
-        "\t\tbetweenFloors = new Interstitial(BuildConfig.APPLOVIN_BETWEEN_FLOORS_AD_UNIT_ID, "
-        '"between_floors", false);\n'
-        "\t\tlaunch.load();\n\n"
         "\t\tsdk.initialize(config.build(), sdkConfig -> {\n",
-    ),
-    Edit(
-        ADS,
-        "\t\t\t// placements may share a unit, so the between-floors ad waits for the launch ad\n"
-        "\t\t\tlaunch.load();\n",
-        "\t\t\t// placements may share a unit, so the between-floors ad waits for the launch ad\n",
+        FIRST_LOAD.replace("\t\t\t", "\t\t")
+        + "\n\t\tsdk.initialize(config.build(), sdkConfig -> {\n",
     ),
 ]
 
@@ -226,7 +217,7 @@ public class AndroidAds extends AdsService {
 \t}
 
 \t@Override
-\tpublic boolean isReady(Placement placement) {
+\tpublic boolean isReady() {
 \t\treturn false;
 \t}
 
@@ -268,14 +259,44 @@ UMP_CONSENT = [
 
 DEAD_RELOAD_HELPER = Edit(
     ADS,
-    "\t\tvoid load() {\n\t\t\tad.loadAd();\n\t\t}\n",
-    "\t\tvoid load() {\n\t\t\tad.loadAd();\n\t\t}\n\n"
-    "\t\t//reload once the player has closed the ad\n"
-    "\t\tprivate void reloadAfterHidden() {\n"
-    "\t\t\tready = false;\n"
-    "\t\t\tad.loadAd();\n"
-    "\t\t}\n",
+    "\tprivate static String placementName(Placement placement) {\n",
+    "\t//reload once the player has closed the ad\n"
+    "\tprivate void reloadAfterHidden() {\n"
+    "\t\tready = false;\n"
+    "\t\tinterstitial.loadAd();\n"
+    "\t}\n\n"
+    "\tprivate static String placementName(Placement placement) {\n",
 )
+
+# A second interstitial on the same ad unit for the floors, loaded alongside the first: MAX drops
+# a load for an ad unit while another load of it is in progress
+DUPLICATE_AD_UNIT = [
+    Edit(
+        ADS,
+        "\tprivate MaxInterstitialAd interstitial;\n",
+        "\tprivate MaxInterstitialAd interstitial;\n\tprivate MaxInterstitialAd floorsInterstitial;\n",
+    ),
+    Edit(
+        ADS,
+        FIRST_LOAD,
+        FIRST_LOAD
+        + "\t\t\t//a second interstitial for the floors, so one is ready right after the launch ad\n"
+        "\t\t\tfloorsInterstitial = new MaxInterstitialAd(BuildConfig.APPLOVIN_INTERSTITIAL_AD_UNIT_ID);\n"
+        "\t\t\tfloorsInterstitial.setListener(this);\n"
+        "\t\t\tfloorsInterstitial.loadAd();\n",
+    ),
+    Edit(
+        ADS,
+        "\t\tif (interstitial == null || !interstitial.isReady()) return;\n",
+        "\t\tMaxInterstitialAd ad = placement == Placement.LAUNCH ? interstitial : floorsInterstitial;\n"
+        "\t\tif (ad == null || !ad.isReady()) return;\n",
+    ),
+    Edit(
+        ADS,
+        "\t\tinterstitial.showAd(placementName(placement), activity);\n",
+        "\t\tad.showAd(placementName(placement), activity);\n",
+    ),
+]
 
 QUICKSTART_SAMPLE = WriteFile(
     "docs/max-quickstart/AdsQuickStart.java",
@@ -330,8 +351,8 @@ KEEPS_LAUNCHER = [
     ),
     Edit(
         ADS,
-        "\t\t\tActivity activity = AndroidLauncher.instance;\n",
-        "\t\t\tActivity activity = launcher;\n",
+        "\t\tActivity activity = AndroidLauncher.instance;\n",
+        "\t\tActivity activity = launcher;\n",
     ),
 ]
 
@@ -346,8 +367,8 @@ CASES = [
     _spd(
         "clean",
         "The clean integration: init at launch with mediation provider, consent flow, Google and "
-        "Unity Ads adapters, launch and between-floors interstitials with listeners, retries and "
-        "reloads.",
+        "Unity Ads adapters, one interstitial for the launch and between-floors placements with "
+        "its listener, retries and reloads.",
         [],
         [],
     ),
@@ -383,39 +404,38 @@ CASES = [
     ),
     _spd(
         "ad_load_missing",
-        "The between-floors interstitial is never loaded the first time; its only loads are the "
-        "retry and the reload, which run after a load.",
-        [FLOORS_NEVER_LOADED],
+        "The interstitial is never loaded the first time; its only loads are the retry and the "
+        "reload, which run after a load.",
+        [FIRST_LOAD_MISSING],
         [_expect("MAX-AD-LOAD-MISSING", [ADS], "interstitial")],
     ),
     _spd(
         "ad_delegate_missing",
-        "The interstitials never get their listener set.",
-        [Edit(ADS, "\t\t\tad.setListener(this);\n")],
+        "The interstitial never gets its listener set.",
+        [Edit(ADS, "\t\t\tinterstitial.setListener(this);\n")],
         [_expect("MAX-AD-DELEGATE-MISSING", [ADS], "interstitial")],
     ),
     _spd(
         "ad_reload_missing_on_hide",
-        "The between-floors interstitial does not reload in onAdHidden.",
+        "The interstitial does not reload in onAdHidden.",
         [NO_RELOAD_ON_HIDE],
         [_expect("MAX-AD-RELOAD-MISSING", [ADS], "interstitial")],
     ),
     _spd(
         "ad_reload_missing_on_display_fail",
-        "The between-floors interstitial does not reload in onAdDisplayFailed.",
+        "The interstitial does not reload in onAdDisplayFailed.",
         [NO_RELOAD_ON_DISPLAY_FAIL],
         [_expect("MAX-AD-RELOAD-MISSING", [ADS], "interstitial")],
     ),
     _spd(
         "ad_reload_missing_on_load_fail",
-        "No retry in onAdLoadFailed for either interstitial.",
+        "No retry in onAdLoadFailed.",
         [NO_RETRY_ON_LOAD_FAIL],
         [_expect("MAX-AD-RELOAD-MISSING", [ADS], "interstitial")],
     ),
     _spd(
         "load_before_init",
-        "The interstitials are created and the launch ad loaded before initialize, not in its "
-        "callback.",
+        "The interstitial is created and loaded before initialize, not in its callback.",
         LOAD_BEFORE_INIT,
         [_expect("MAX-LOAD-BEFORE-INIT", [ADS])],
     ),
@@ -447,12 +467,12 @@ CASES = [
     ),
     _spd(
         "decoy_commented_load",
-        "The between-floors first load is commented out.",
+        "The interstitial's first load is commented out.",
         [
             Edit(
                 ADS,
-                "\t\t\tbetweenFloorsStarted = true;\n\t\t\tbetweenFloors.load();\n",
-                "\t\t\tbetweenFloorsStarted = true;\n\t\t\t//betweenFloors.load();\n",
+                FIRST_LOAD,
+                FIRST_LOAD.replace("\tinterstitial.loadAd", "\t//interstitial.loadAd"),
             )
         ],
         [_expect("MAX-AD-LOAD-MISSING", [ADS], "interstitial")],
@@ -493,8 +513,8 @@ CASES = [
     ),
     _spd(
         "multi_ad_lifecycle",
-        "Two defects: the launch ad loads before initialize, and the between-floors ad does not "
-        "reload in onAdDisplayFailed.",
+        "Two defects: the interstitial loads before initialize, and does not reload in "
+        "onAdDisplayFailed.",
         [*LOAD_BEFORE_INIT, NO_RELOAD_ON_DISPLAY_FAIL],
         [
             _expect("MAX-LOAD-BEFORE-INIT", [ADS]),
@@ -519,8 +539,8 @@ CASES = [
     ),
     _spd(
         "ad_show_missing",
-        "Ads.service is never set, so the core never asks for an ad: both interstitials load but "
-        "are never shown.",
+        "Ads.service is never set, so the core never asks for an ad: the interstitial loads but "
+        "is never shown.",
         [Edit(LAUNCHER, "\t\t\tAds.service = ads;\n")],
         [_expect("MAX-AD-SHOW-MISSING", [LAUNCHER, CORE_ADS, ADS], "interstitial")],
     ),
@@ -537,6 +557,16 @@ CASES = [
         "exported launcher with applovin_debugger.",
         [Edit(ADS, "if (BuildConfig.DEBUG && showDebugger) {", "if (showDebugger) {")],
         [_expect("MAX-DEBUG-IN-RELEASE", [ADS, LAUNCHER])],
+    ),
+    _spd(
+        "duplicate_ad_unit",
+        "A second interstitial on the same ad unit for the floors, loaded at the same time as the "
+        "first, so MAX drops one of the loads.",
+        DUPLICATE_AD_UNIT,
+        [_expect("MAX-DUPLICATE-AD-UNIT", [ADS], "interstitial")],
+        # The shared listener reloads only the first interstitial, so the floors one is never
+        # reloaded after it is shown
+        [_expect("MAX-AD-RELOAD-MISSING", [ADS], "interstitial")],
     ),
 ]
 
