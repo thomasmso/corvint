@@ -1,6 +1,6 @@
 """
-Fixture data: the real-world cases. Each upstream is pinned to a full commit SHA. Changes that
-quote code from a GPL-licensed app go in a module of their own, under that app's license.
+Fixture data: the real-world cases. Each game is pinned to a full commit SHA, and each case
+records the tree hash of its checkout (`python -m tests.real_world verify` prints them).
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ CASES = [
         case_id="spd_android_upstream",
         upstream=SHATTERED_PIXEL_DUNGEON,
         description="Shattered Pixel Dungeon v4.0.3 as published, before the MAX integration.",
+        tree_hash="fee1857476288c92ab2f5116e4d11580c048e4dd",
     ),
 ]
 

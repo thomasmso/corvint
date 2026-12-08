@@ -8,7 +8,14 @@ import pytest
 from tests.changes import ChangeFailed, Edit, WriteFile, apply_change
 from tests.real_world import gh_game_source_utils as utils
 from tests.real_world.cases import CASES
-from tests.real_world.gh_game_source_utils import Case, CheckoutError, Upstream, checkout_case
+from tests.real_world.gh_game_source_utils import (
+    Case,
+    CheckoutError,
+    Upstream,
+    checkout_case,
+    is_cached,
+    tree_hash,
+)
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -104,9 +111,31 @@ def test_edit_anchor_must_occur_exactly_once(tmp_path: Path) -> None:
         apply_change(tmp_path, Edit("a.txt", "load()\n"))
 
 
+def test_same_case_gives_the_same_tree_every_time(upstream: Upstream) -> None:
+    case = Case("puzzle_sdk", upstream, "adds the SDK", [ADD_SDK, ADS])
+    hashes = []
+    for _ in range(2):
+        with checkout_case(case) as root:
+            hashes.append(tree_hash(root))
+            assert _git(root, "status", "--short").count("\n") == 2
+    with checkout_case(Case("base", upstream, "")) as root:
+        base = tree_hash(root)
+    assert hashes[0] == hashes[1] != base
+    assert base == _git(Path(upstream.url), "rev-parse", f"{upstream.commit}^{{tree}}").strip()
+
+
 def test_registered_cases_are_pinned() -> None:
     ids = [case.case_id for case in CASES]
     assert len(ids) == len(set(ids))
     for case in CASES:
         assert case.upstream.url.startswith("https://github.com/")
         assert len(case.upstream.commit) == 40
+        assert case.tree_hash is not None, f"{case.case_id}: record its tree hash"
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.case_id)
+def test_registered_case_matches_its_tree_hash(case: Case) -> None:
+    if not is_cached(case.upstream):
+        pytest.skip(f"{case.upstream.url} is not cached; `python -m tests.real_world verify`")
+    with checkout_case(case) as root:
+        assert tree_hash(root) == case.tree_hash

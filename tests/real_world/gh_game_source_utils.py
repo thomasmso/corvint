@@ -19,7 +19,7 @@ from pathlib import Path
 from adtech_agents.evals import ExpectedFinding
 from tests.changes import Change, apply_change
 
-# One bare repository per upstream, holding only the pinned commits; outside this repository
+# One bare repository per game, holding only the pinned commits; outside this repository
 CACHE_DIR = Path(
     os.environ.get("CORVINT_UPSTREAM_CACHE", Path.home() / ".cache" / "corvint" / "upstream")
 )
@@ -51,7 +51,11 @@ class Case:
     changes: list[Change] = field(default_factory=list)
     expected_findings: list[ExpectedFinding] | None = None
     """
-    `None` for a base that is not scored (e.g. the app before the MAX integration).
+    `None` for a base that is not scored (e.g. the game before the MAX integration).
+    """
+    tree_hash: str | None = None
+    """
+    `tree_hash()` of the checked-out case, so an accidental change to the case is caught.
     """
 
 
@@ -62,7 +66,7 @@ class CheckoutError(Exception):
 @contextmanager
 def checkout_case(case: Case, out: Path | None = None) -> Iterator[Path]:
     """
-    Yield a git worktree of the upstream commit with the case's changes applied. Without `out` it
+    Yield a git worktree of the pinned commit with the case's changes applied. Without `out` it
     is a temporary directory, removed afterwards; with `out` it is kept for inspection (`git -C
     <out> diff` shows every change). A change that does not apply removes it either way.
     """
@@ -91,6 +95,27 @@ def checkout_case(case: Case, out: Path | None = None) -> Iterator[Path]:
                 shutil.rmtree(temp, ignore_errors=True)
 
 
+def tree_hash(root: Path) -> str:
+    """
+    Git's tree hash of every file under `root` (paths, contents, executable bits), computed in a
+    throwaway index so the worktree is left as it is.
+    """
+    with tempfile.TemporaryDirectory() as temp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
+        for args in (["add", "--all"], ["write-tree"]):
+            result = subprocess.run(
+                ["git", *args], cwd=root, env=env, capture_output=True, text=True
+            )
+            if result.returncode != 0:
+                raise CheckoutError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def is_cached(upstream: Upstream) -> bool:
+    repo = CACHE_DIR / f"{upstream.cache_name}.git"
+    return repo.is_dir() and _has_commit(repo, upstream.commit)
+
+
 def ensure_upstream(upstream: Upstream) -> Path:
     """
     The cached bare repository for `upstream`, fetching the pinned commit if it is missing.
@@ -103,12 +128,16 @@ def ensure_upstream(upstream: Upstream) -> Path:
         _git(repo.parent, "init", "--quiet", "--bare", repo.name)
     # Worktrees whose directory was deleted by hand
     _git(repo, "worktree", "prune")
-    has_commit = subprocess.run(
-        ["git", "cat-file", "-e", f"{upstream.commit}^{{commit}}"], cwd=repo, capture_output=True
-    )
-    if has_commit.returncode != 0:
+    if not _has_commit(repo, upstream.commit):
         _git(repo, "fetch", "--quiet", "--depth", "1", upstream.url, upstream.commit)
     return repo
+
+
+def _has_commit(repo: Path, commit: str) -> bool:
+    result = subprocess.run(
+        ["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=repo, capture_output=True
+    )
+    return result.returncode == 0
 
 
 def _git(cwd: Path, *args: str) -> None:
