@@ -18,6 +18,8 @@ upstream = "https://github.com/00-Evan/shattered-pixel-dungeon"
 fork = "https://github.com/thomasmso/shattered-pixel-dungeon"
 submodule = "games/shattered-pixel-dungeon"
 base_commit = "0fbf411d7e785c4cd99e2459d5361e2c534d65f6"  # v4.0.3
+integration_branch = "max-integration"
+integration_commit = "efd8cc4f0baf34cccbf52c5bcfdb229db1d1dede"
 engine = "libGDX"
 platforms = ["android"]
 # Builds as max_app.android_package when `applovinPackageName` is set
