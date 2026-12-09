@@ -129,4 +129,9 @@ def make_server(
             # The request line only; headers (with the API key) are never logged
             logger.info(f"max-api: {format % args}")
 
-    return ThreadingHTTPServer((host, port), Handler)
+    return _Server((host, port), Handler)
+
+
+class _Server(ThreadingHTTPServer):
+    # The default backlog of 5 refuses connections when agents send requests in parallel
+    request_queue_size = 64
