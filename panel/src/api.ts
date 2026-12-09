@@ -173,9 +173,24 @@ export interface Check {
   items: string[];
 }
 
+const NO_SERVER = "The panel server is not running. Start it with `adtech panel`, then reload.";
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
-  const data = await response.json();
+  let response: Response;
+  try {
+    response = await fetch(path, init);
+  } catch {
+    throw new Error(NO_SERVER);
+  }
+  const text = await response.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    // The dev server's proxy answers with an empty body when the panel server is down
+    const down = !text || [502, 503, 504].includes(response.status);
+    throw new Error(down ? NO_SERVER : `${response.status} ${response.statusText}: not a JSON reply`);
+  }
   if (!response.ok) {
     throw new Error(data.error ?? `${response.status} ${response.statusText}`);
   }
