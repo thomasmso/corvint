@@ -200,11 +200,16 @@ the agent start the mock MAX API on it in the container and audit with AdMon on 
 (`--ak admon_model=<model>`, default `gpt-5-nano`; the board is saved as the trial's
 `board.jsonl`). Its cases also expect what only the account shows: the forks ship Google's sample
 AdMob app ID, so most expect `MAX-ADMOB-APP-ID-MISMATCH`, and a missing adapter is also a network
-the account enables without one (`MAX-NETWORK-NOT-INTEGRATED`). Sixteen cases are only in this
+the account enables without one (`MAX-NETWORK-NOT-INTEGRATED`). Eighteen cases are only in this
 suite, as their defect is in the account or in an ID only the account can check: a network the
-account disables (`MAX-NETWORK-NOT-ENABLED`) or enables without an adapter, and a hardcoded ad
+account disables (`MAX-NETWORK-NOT-ENABLED`) or enables without an adapter, a hardcoded ad
 unit ID that is right, of the wrong format or platform, disabled or unknown
-(`MAX-AD-UNIT-MISMATCH`). Each trial costs the audit plus AdMon's answers:
+(`MAX-AD-UNIT-MISMATCH`), and a hardcoded SDK key that is not the account's
+(`MAX-SDK-KEY-MISMATCH`). `spd_android_max_multi_board` has five defects at once, four of them
+only in the account, for one audit to catch together; `spd_android_max_multi_fixable` has three
+with one-line fixes (the wrong SDK key, no mediation provider, no first interstitial load). To
+check a key, the auditor sends it to AdMon over the board, and AdMon's `check_sdk_key` compares
+it with the account's. Each trial costs the audit plus AdMon's answers:
 
 ```bash
 uv run python -m tests.harbor_eval export --suite board --out harbor-tasks/board
@@ -351,6 +356,23 @@ Needs [Node.js](https://nodejs.org) to build the page once:
 ```bash
 cd panel && npm install && npm run build && cd ..
 uv run --group harbor adtech panel --open   # http://127.0.0.1:8780
+```
+
+**Running the app.** Once a run on a Shattered Pixel Dungeon case has ended, its page can build
+that case and run it on the Android emulator ("Run the app"): it boots the emulator (with its
+window) if no device is connected, installs and starts the game, waits until AppLovin's
+interstitial is in front, and shows the device's screen and the build and SDK log, with the SDK
+key redacted. Needs Android Studio (its JDK and the Android SDK; `ANDROID_HOME` and `JAVA_HOME`
+override them) and an Android virtual device (`CORVINT_AVD`, default the first). The first launch
+shows AppLovin's privacy prompt: tap Continue in the emulator. For a demo of the board, run
+`spd_android_max_multi_board` (five defects in one audit, four only AdMon can see) or
+`spd_android_max_board_clean` (clean with the board, as it has the account's AdMob app ID), then
+run its app: neither case's defects stop the debug build's launch interstitial.
+`spd_android_max_multi_fixable`'s do: its app shows no ad until the three fixes are made (the
+key back to `BuildConfig.APPLOVIN_SDK_KEY`, so no key goes into the code). The same from the command line:
+
+```bash
+uv run python -m tests.real_world run-app spd_android_max_board_clean --out /tmp/spd-app
 ```
 
 The `harbor` group adds the model prices; without it, costs show as unknown. Each run's record,

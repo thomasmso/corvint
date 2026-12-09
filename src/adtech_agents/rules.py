@@ -41,6 +41,7 @@ RuleId = Literal[
     # The MAX account
     "MAX-AD-UNIT-MISMATCH",
     "MAX-ADMOB-APP-ID-MISMATCH",
+    "MAX-SDK-KEY-MISMATCH",
     "MAX-NETWORK-NOT-INTEGRATED",
     "MAX-NETWORK-NOT-ENABLED",
     # Anything else
@@ -102,6 +103,15 @@ _AD_UNIT_MISMATCH = RuleText(
     f"{_NO_ACCOUNT}, or the ad unit ID comes from a build property the repository does not "
     "contain, or the account shows the ID as an enabled ad unit of this app, platform and format.",
     "ad unit ID",
+)
+_SDK_KEY_MISMATCH = RuleText(
+    "An SDK key written in the repository (passed to the SDK's initialization configuration, or "
+    "set as AppLovinSdkKey / applovin.sdk.key) is not the MAX account's SDK key, as AdMon checked "
+    "it.",
+    f"{_NO_ACCOUNT}, or the key comes from a build property, environment or remote config the "
+    "repository does not contain, or it is empty (that is MAX-SDK-KEY-MISSING), or AdMon says it "
+    "is the account's key.",
+    "the path of the file the key is written in",
 )
 _NETWORK_NOT_INTEGRATED = RuleText(
     "The MAX account enables a mediation network for this app, and the app has no adapter for "
@@ -473,6 +483,13 @@ RULES: tuple[Rule, ...] = (
             "one (that is MAX-ADMOB-APP-ID-MISSING), or the values are equal.",
             "AndroidManifest.xml path",
         ),
+    ),
+    Rule(
+        "MAX-SDK-KEY-MISMATCH",
+        "high",
+        "SDK key is not the MAX account's",
+        _SDK_KEY_MISMATCH,
+        _SDK_KEY_MISMATCH,
     ),
     Rule(
         "MAX-NETWORK-NOT-INTEGRATED",

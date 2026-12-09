@@ -151,7 +151,7 @@ def test_with_board_lists_the_other_members_and_adds_the_tools() -> None:
     section = agent.instructions.split("## Message board", 1)[1]
     assert "- admon: AdMon" in section
     assert "- auditor:" not in section
-    assert "Never post keys or\nsecrets" in section
+    assert "send it to AdMon exactly as written" in section
     names = {t.name for t in agent.tools if isinstance(t, FunctionTool)}
     assert {"post_message", "wait_for_reply", "read_messages", "search_code"} <= names
 
@@ -176,6 +176,31 @@ def test_admon_answers_a_question_with_an_answer_not_a_verdict(tmp_path: Path) -
     finally:
         ctx.shutdown()
     assert (answer.kind, answer.body) == ("answer", "Which app?")
+
+
+def test_admon_checks_a_key_from_the_code(tmp_path: Path) -> None:
+    key = "k" * 86
+    answer = AdMonAnswer(answer=f"{key} is not it.", verdict="false", facts=[])
+    admon = ScriptedModel([call("check_sdk_key", candidate=key), reply(answer.model_dump_json())])
+
+    async def scenario(url: str, ctx: Context) -> BoardMessage:
+        board = Board(tmp_path / "board.jsonl")
+        task = asyncio.create_task(serve_admon(BoardRun(board, url, admon), ctx))
+        claim = await board.post("auditor", "admon", "claim", f"Claim: {key} is the SDK key.")
+        found = await board.wait_for("auditor", 10, reply_to=claim.id)
+        task.cancel()
+        assert found is not None
+        return found[1]
+
+    with running_max_api(max_account(), API_KEY) as url:
+        ctx = Context.create(Config(MAX_API_KEY=API_KEY))
+        try:
+            verdict = asyncio.run(scenario(url, ctx))
+        finally:
+            ctx.shutdown()
+    assert verdict.body.startswith("false: ")
+    assert key in json.dumps(admon.inputs[0])
+    assert '"matches": false' in json.dumps(admon.inputs[1]).replace('\\"', '"')
 
 
 def _audit_with_admon(

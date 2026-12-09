@@ -11,6 +11,9 @@ plus Android-only defects. Anchors are tab-indented Java, matching the fork's st
 
 from __future__ import annotations
 
+import base64
+import hashlib
+
 from adtech_agents.rules import RuleId
 from adtech_agents.scoring import ExpectedFinding
 from tests.changes import Change, Edit, WriteFile
@@ -115,6 +118,8 @@ SPD_TREE_HASHES = {
     "ad_unit_wrong_platform": "dd8b407d1a511d4476aba3f3f2900cc22f118fec",
     "ad_unit_disabled": "b946a2b31cb103f0529b132cc07ef861f1fd9b93",
     "ad_unit_unknown": "a5a8a55dc060e60fb4500a48467d1564a9b20a8c",
+    "multi_board": "b0372dda7956c07a0bcb5c9f255350822209ce15",
+    "multi_fixable": "3324b4f93481532de9ee9dc613fc26d264be8cd0",
 }
 
 
@@ -149,6 +154,11 @@ def _ad_unit_mismatch(unit_id: str) -> ExpectedFinding:
 SDK_OUTDATED = Edit(ROOT_GRADLE, "applovinSdkVersion = '13.7.1'", "applovinSdkVersion = '13.6.4'")
 NO_MEDIATION_PROVIDER = Edit(ADS, "\t\t\t\t.setMediationProvider(AppLovinMediationProvider.MAX)\n")
 EMPTY_SDK_KEY = Edit(ADS, ".builder(BuildConfig.APPLOVIN_SDK_KEY)", '.builder("")')
+# Shaped like an SDK key (86 URL-safe characters) but made up: neither the real one nor the mock's
+_WRONG_KEY = base64.urlsafe_b64encode(hashlib.sha512(b"corvint wrong SDK key").digest())[:86]
+WRONG_SDK_KEY = Edit(
+    ADS, ".builder(BuildConfig.APPLOVIN_SDK_KEY)", f'.builder("{_WRONG_KEY.decode()}")'
+)
 NO_UNITY_ADAPTER = Edit(
     APP_GRADLE,
     '    implementation "com.applovin.mediation:unityads-adapter:$applovinUnityAdsAdapterVersion"\n',
@@ -694,6 +704,37 @@ CASES = [
         [_release_ad_unit(UNKNOWN_AD_UNIT)],
         [],
         board=[SAMPLE_ADMOB_APP_ID, _ad_unit_mismatch(UNKNOWN_AD_UNIT)],
+        board_only=True,
+    ),
+    _spd(
+        "multi_board",
+        "Five defects, four only the account shows: Google's sample AdMob app ID, the release "
+        "interstitial on the rewarded ad unit ID, Unity Ads disabled in the account, Mintegral "
+        "enabled without an adapter; and the interstitial does not reload in onAdHidden.",
+        [_release_ad_unit(MAX_APP.ad_units["android"]["rewarded"]), NO_RELOAD_ON_HIDE],
+        [_expect("MAX-AD-RELOAD-MISSING", [ADS], "interstitial")],
+        board=[
+            SAMPLE_ADMOB_APP_ID,
+            _ad_unit_mismatch(MAX_APP.ad_units["android"]["rewarded"]),
+            _expect("MAX-NETWORK-NOT-ENABLED", [APP_GRADLE], "Unity"),
+            _expect("MAX-NETWORK-NOT-INTEGRATED", [APP_GRADLE], "Mintegral"),
+        ],
+        account=AccountChanges(
+            disabled_networks=("UNITY_NETWORK",), enabled_networks=("MINTEGRAL_NETWORK",)
+        ),
+        board_only=True,
+    ),
+    _spd(
+        "multi_fixable",
+        "Three defects with one-line fixes: a hardcoded SDK key that is not the account's, no "
+        "mediation provider, and no first load of the interstitial. The manifest has the "
+        "account's AdMob app ID, so the board shows only the key.",
+        [*ACCOUNT_ADMOB_APP_ID, WRONG_SDK_KEY, NO_MEDIATION_PROVIDER, FIRST_LOAD_MISSING],
+        [
+            _expect("MAX-MEDIATION-PROVIDER-MISSING", [ADS]),
+            _expect("MAX-AD-LOAD-MISSING", [ADS], "interstitial"),
+        ],
+        board=[_expect("MAX-SDK-KEY-MISMATCH", [ADS])],
         board_only=True,
     ),
     *MINDUSTRY_CASES,
