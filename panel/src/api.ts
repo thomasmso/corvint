@@ -166,6 +166,13 @@ export interface Options {
   auditors: string[];
 }
 
+export interface Check {
+  name: string;
+  status: "passed" | "warning" | "failed" | "skipped";
+  detail: string;
+  items: string[];
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   const data = await response.json();
@@ -189,6 +196,8 @@ export const api = {
   options: () => request<Options>("/api/options"),
   start: (settings: RunSettings) => request<RunRecord>("/api/runs", post(settings)),
   startSuite: (settings: SuiteSettings) => request<SuiteRecord>("/api/suites", post(settings)),
+  runChecks: (settings: RunSettings) => request<{ checks: Check[] }>("/api/runs/checks", post(settings)),
+  suiteChecks: (settings: SuiteSettings) => request<{ checks: Check[] }>("/api/suites/checks", post(settings)),
   stop: (id: string) => request<{ stopping: boolean }>(`/api/runs/${encodeURIComponent(id)}/stop`, post()),
   events: (id: string) => new EventSource(`/api/runs/${encodeURIComponent(id)}/events`),
 };

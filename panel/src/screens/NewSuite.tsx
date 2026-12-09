@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, type Options, type SuiteName, type SuiteSettings } from "../api";
 import { go } from "../App";
-import { Callout, Loading, Stat } from "../components";
+import { Callout, Checklist, Loading, Stat } from "../components";
 import { money, shortCase } from "../format";
-import { AUDITOR_HINTS, DEFAULT, NewTabs } from "./NewRun";
+import { AUDITOR_HINTS, ConfirmButton, DEFAULT, NewTabs, useChecks } from "./NewRun";
 
 const SUITES: Record<SuiteName, string> = {
   "real-world": "Open-source games pinned to a commit, each with one defect or none",
@@ -22,7 +22,7 @@ export default function NewSuite() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [concurrency, setConcurrency] = useState(4);
   const [attempts, setAttempts] = useState(1);
-  const [confirming, setConfirming] = useState(false);
+  const review = useChecks(api.suiteChecks);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
@@ -48,6 +48,7 @@ export default function NewSuite() {
     concurrency,
     attempts,
   };
+  const checks = review.checksFor(settings);
 
   const pickSuite = (next: SuiteName) => {
     setSuite(next);
@@ -69,7 +70,7 @@ export default function NewSuite() {
       (e: Error) => {
         setError(e.message);
         setStarting(false);
-        setConfirming(false);
+        review.cancel();
       },
     );
   };
@@ -157,7 +158,7 @@ export default function NewSuite() {
           </div>
         )}
         <div className="row">
-          <button className="primary" disabled={starting || chosen.length === 0} onClick={() => setConfirming(true)}>
+          <button className="primary" disabled={starting || chosen.length === 0} onClick={() => review.run(settings)}>
             Start
           </button>
           <span className="small muted">
@@ -181,7 +182,7 @@ export default function NewSuite() {
                 : `${trials} × ${money(perTrial ?? null)}, from past ${admon ? "questions" : "audits"} with ${resolved}`
           }
         />
-        {confirming ? (
+        {checks !== undefined ? (
           <Callout tone={oracle ? undefined : "warn"} title={oracle ? "Start the oracle run" : "This suite calls OpenAI with your key"}>
             <div className="stack" style={{ gap: 10 }}>
               <span>
@@ -191,13 +192,12 @@ export default function NewSuite() {
                     ? "The cost is not known yet for this model."
                     : `About ${money(estimate)}.`}{" "}
                 {trials} trial{trials === 1 ? "" : "s"} of {suite}
-                {oracle ? " with the oracle" : ` with ${resolved}`}, {concurrency} at a time. Docker must be running.
+                {oracle ? " with the oracle" : ` with ${resolved}`}, {concurrency} at a time.
               </span>
+              <Checklist checks={checks} />
               <div className="row">
-                <button className="primary" disabled={starting} onClick={start}>
-                  {starting ? "Starting…" : "Confirm and start"}
-                </button>
-                <button className="ghost" onClick={() => setConfirming(false)}>
+                <ConfirmButton checks={checks} starting={starting} onClick={start} />
+                <button className="ghost" onClick={review.cancel}>
                   Cancel
                 </button>
               </div>

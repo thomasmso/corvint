@@ -312,7 +312,18 @@ on the message board, followed live. It also starts end-to-end runs on a case or
 and eval suites (real-world, fixtures or admon, whole or chosen cases, Corvint or the oracle):
 it exports the tasks and runs Harbor as in section 5, and the job's page fills in as trials
 finish. Runs and suites call the model, so the page shows an estimate and asks to confirm first.
-Suites need Docker running. Needs [Node.js](https://nodejs.org) to build the page once:
+With the estimate it lists checks: the OpenAI key, Harbor and Docker (a failure blocks the start),
+and whether the cases still agree with the reference data their audits get. A new SDK release or
+SKAdNetwork ID can make a game's clean integration outdated, so a correct finding would score as a
+false positive; the oracle cannot catch that, since it replays the expected findings. The same
+check runs from the command line:
+
+```bash
+uv run python -m tests.harbor_eval check --suite real-world          # against the snapshot
+uv run python -m tests.harbor_eval check --suite real-world --live   # against today's data
+```
+
+Needs [Node.js](https://nodejs.org) to build the page once:
 
 ```bash
 cd panel && npm install && npm run build && cd ..

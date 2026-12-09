@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from adtech_agents.agents.admon_agent import build_admon_agent
 from adtech_agents.config import Config
 from adtech_agents.panel.launcher import Launcher
+from adtech_agents.panel.preflight import Check, run_checks, suite_checks
 from adtech_agents.panel.runs import (
     RunRecord,
     RunSettings,
@@ -35,6 +36,7 @@ from adtech_agents.step_logger import model_name
 from adtech_agents.usage import cost_usd, usage_by_model
 from tests.scripted_model import ScriptedModel
 
+CASES_CHECK = "Cases agree with the reference data"
 LOG = (
     "[adtech] INFO turn 1  model  1000 in (200 cached) / 50 out tokens [gpt-a]\n"
     "[adtech] INFO turn 1  search_code({}) -> 3 hits\n"
@@ -245,6 +247,11 @@ FAKE_PYTHON = textwrap.dedent(
         open(arg("--out"), "w").write("{}")
     elif module == "tests.real_world" and command == "score":
         print(json.dumps({"case_id": args[0], "tp": 1, "fp": 0, "fn": 0}))
+    elif module == "tests.harbor_eval" and command == "check":
+        cases = [a for i, a in enumerate(args) if i and args[i - 1] == "--case"] or ["c1", "c2"]
+        drift = os.environ.get("FAKE_AUDIT") == "drift"
+        failed = [{"case_id": cases[0], "problems": ["AppLovinSDK is old"]}] if drift else []
+        print(json.dumps({"checked": len(cases), "failed": failed}))
     elif module == "tests.harbor_eval" and command == "export":
         cases = [a for i, a in enumerate(args) if i and args[i - 1] == "--case"] or ["c1", "c2"]
         for case in cases:
@@ -310,6 +317,70 @@ def _launcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str = "ok")
         harbor=[sys.executable, str(harbor)],
         docker=[sys.executable, "-c", f"raise SystemExit({docker_exit})"],
     )
+
+
+def _suite_checks(launcher: Launcher, settings: SuiteSettings) -> dict[str, Check]:
+    checks = suite_checks(settings, launcher.python, launcher.harbor, launcher.docker)
+    return {check.name: check for check in checks}
+
+
+def test_suite_checks_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launcher = _launcher(tmp_path, monkeypatch)
+    checks = _suite_checks(launcher, SuiteSettings(suite="real-world"))
+    assert {name: check.status for name, check in checks.items()} == {
+        "OpenAI API key": "passed",
+        "Harbor": "passed",
+        "Docker": "passed",
+        CASES_CHECK: "passed",
+    }
+    snapshot = "Checked 2 cases against the reference snapshot the tasks get."
+    assert checks[CASES_CHECK].detail == snapshot
+
+
+def test_suite_checks_warn_about_cases_that_disagree_with_the_reference_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = _launcher(tmp_path, monkeypatch, "drift")
+    settings = SuiteSettings(suite="real-world", case_ids=["spd_a", "spd_b"])
+    cases = _suite_checks(launcher, settings)[CASES_CHECK]
+    assert cases.status == "warning"
+    assert cases.detail.startswith("1 of 2 cases disagree with the reference snapshot")
+    assert cases.items == ["spd_a: AppLovinSDK is old"]
+
+
+def test_suite_checks_fail_without_docker_or_the_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = _launcher(tmp_path, monkeypatch, "no-docker")
+    monkeypatch.delenv("OPENAI_API_KEY")
+    checks = _suite_checks(launcher, SuiteSettings(suite="fixtures"))
+    assert checks["Docker"].status == checks["OpenAI API key"].status == "failed"
+    oracle = _suite_checks(launcher, SuiteSettings(suite="fixtures", oracle=True))
+    assert oracle["OpenAI API key"].status == oracle[CASES_CHECK].status == "skipped"
+    admon = _suite_checks(launcher, SuiteSettings(suite="admon"))
+    assert admon[CASES_CHECK].status == "skipped"
+
+
+def test_run_checks_use_todays_reference_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = _launcher(tmp_path, monkeypatch)
+    checks = run_checks(RunSettings(case_id="spd_android_max_clean"), launcher.python)
+    assert [(c.name, c.status) for c in checks] == [
+        ("OpenAI API key", "passed"),
+        (CASES_CHECK, "passed"),
+    ]
+    assert checks[1].detail == "Checked the case against today's reference data."
+    assert len(run_checks(RunSettings(repo=str(tmp_path)), launcher.python)) == 1
+
+
+def test_the_checks_endpoint(panel: PanelServer) -> None:
+    panel.launcher.docker = [sys.executable, "-c", ""]
+    headers = {"Content-Type": "application/json", "X-Corvint-Panel": "1"}
+    settings = {"suite": "admon", "oracle": True}
+    status, body = _request(panel, "POST", "/api/suites/checks", settings, headers)
+    names = [check["name"] for check in json.loads(body)["checks"]]
+    assert status == 200 and names == ["OpenAI API key", "Harbor", "Docker", CASES_CHECK]
 
 
 def _wait_for_suite(launcher: Launcher, run_id: str) -> SuiteRecord:

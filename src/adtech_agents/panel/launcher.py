@@ -42,6 +42,7 @@ from agents.models import get_default_model
 from pydantic import ValidationError
 
 from adtech_agents.config import Config
+from adtech_agents.panel.preflight import docker_problem, harbor_problem, openai_key_problem
 from adtech_agents.panel.runs import (
     RunRecord,
     RunSettings,
@@ -67,7 +68,6 @@ HARBOR_AGENTS = {
     "fixtures": "tests.harbor_eval.agent:CorvintAgent",
     "admon": "tests.harbor_eval.agent:AdMonAgent",
 }
-DOCKER_CHECK_SECONDS = 20
 
 
 class Launcher:
@@ -151,8 +151,8 @@ class Launcher:
         if settings.auditor_model:
             env["OPENAI_DEFAULT_MODEL"] = settings.auditor_model
         try:
-            if not env.get("OPENAI_API_KEY"):
-                raise RunFailed("OPENAI_API_KEY is not set (in .env where the panel runs).")
+            if problem := openai_key_problem():
+                raise RunFailed(problem)
             repo = Path(settings.repo).expanduser() if settings.repo else work / "app"
             if settings.case_id:
                 self._step(record, "Checking out the case")
@@ -217,15 +217,13 @@ class Launcher:
         env = dict(os.environ)
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [".", env.get("PYTHONPATH")]))
         try:
-            if not settings.oracle and not env.get("OPENAI_API_KEY"):
-                raise RunFailed("OPENAI_API_KEY is not set (in .env where the panel runs).")
-            if not Path(self.harbor[0]).exists() and not shutil.which(self.harbor[0]):
-                raise RunFailed(
-                    "Harbor is not installed: start the panel with "
-                    "uv run --group harbor adtech panel"
-                )
+            if not settings.oracle and (problem := openai_key_problem()):
+                raise RunFailed(problem)
+            if problem := harbor_problem(self.harbor):
+                raise RunFailed(problem)
             self._suite_step(record, "Checking Docker")
-            self._check_docker()
+            if problem := docker_problem(self.docker):
+                raise RunFailed(problem)
             self._suite_step(record, "Exporting the tasks")
             # Harbor names the job's suite after this directory
             tasks = work / settings.suite
@@ -276,16 +274,6 @@ class Launcher:
         if settings.suite != "admon":
             command += ["--ak", f"auditor={settings.auditor}"]
         return command
-
-    def _check_docker(self) -> None:
-        try:
-            result = subprocess.run(
-                [*self.docker, "info"], capture_output=True, timeout=DOCKER_CHECK_SECONDS
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise RunFailed("Docker is not available; Harbor needs it running.") from exc
-        if result.returncode != 0:
-            raise RunFailed("Docker is not running; start it, then try again.")
 
     def _tracked(
         self,

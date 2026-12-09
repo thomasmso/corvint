@@ -7,6 +7,8 @@ The control panel's HTTP server (`adtech panel`): the built page from `PANEL_DIS
                                  `log` (an audit.log line), `status` (the record), `end`
     POST /api/runs               start a run (`RunSettings`)
     POST /api/suites             start an eval suite as a Harbor job (`SuiteSettings`)
+    POST /api/runs/checks        the checks before a run starts (`RunSettings`; see preflight.py)
+    POST /api/suites/checks      the checks before a suite starts (`SuiteSettings`)
     POST /api/runs/{id}/stop     stop a run or a suite
     GET  /api/jobs/{name}        one Harbor job, per trial, with how the panel launched it
     GET  /api/options            cases, suites, models and costs for the New run form
@@ -34,6 +36,7 @@ from pydantic import BaseModel, ValidationError
 
 from adtech_agents.config import Config
 from adtech_agents.panel.launcher import Launcher
+from adtech_agents.panel.preflight import Check, run_checks, suite_checks
 from adtech_agents.panel.runs import (
     SUITE_NAMES,
     RunSettings,
@@ -162,6 +165,15 @@ class PanelHandler(BaseHTTPRequestHandler):
                 if suite is not None:
                     launched = launcher.start_suite(suite)
                     self._json(launched.model_dump(mode="json"), HTTPStatus.CREATED)
+            case ["api", "runs", "checks"]:
+                settings = self._settings(RunSettings)
+                if settings is not None:
+                    self._checks(run_checks(settings, launcher.python))
+            case ["api", "suites", "checks"]:
+                suite = self._settings(SuiteSettings)
+                if suite is not None:
+                    checks = suite_checks(suite, launcher.python, launcher.harbor, launcher.docker)
+                    self._checks(checks)
             case ["api", "runs", run_id, "stop"]:
                 if launcher.stop(run_id):
                     self._json({"stopping": True})
@@ -179,6 +191,9 @@ class PanelHandler(BaseHTTPRequestHandler):
         except ValidationError as exc:
             self._error(HTTPStatus.BAD_REQUEST, "; ".join(e["msg"] for e in exc.errors()))
             return None
+
+    def _checks(self, checks: list[Check]) -> None:
+        self._json({"checks": [check.model_dump() for check in checks]})
 
     def _host_allowed(self) -> bool:
         if self.headers.get("Host") in self.server.allowed_hosts:

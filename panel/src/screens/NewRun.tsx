@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
-import { api, type Options, type RunSettings } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { api, type Check, type Options, type RunSettings } from "../api";
 import { go } from "../App";
-import { Callout, Loading, Stat } from "../components";
+import { Callout, Checklist, Loading, Stat } from "../components";
 import { money } from "../format";
 
 export const DEFAULT = "";
@@ -29,6 +29,55 @@ export function NewTabs({ current }: { current: "e2e" | "suite" }) {
   );
 }
 
+/**
+ * The checks before a start, run when Start is pressed. `checksFor(settings)` is undefined
+ * until then or once the form changes (so the confirmation always matches the form), and null
+ * while the checks run.
+ */
+export function useChecks<S>(fetchChecks: (settings: S) => Promise<{ checks: Check[] }>) {
+  const [state, setState] = useState<{ key: string; checks: Check[] | null } | null>(null);
+  const latest = useRef<string | null>(null);
+  return {
+    run(settings: S) {
+      const key = JSON.stringify(settings);
+      latest.current = key;
+      setState({ key, checks: null });
+      fetchChecks(settings).then(
+        ({ checks }) => latest.current === key && setState({ key, checks }),
+        (e: Error) =>
+          latest.current === key &&
+          setState({ key, checks: [{ name: "Checks", status: "warning", detail: `Could not run them: ${e.message}`, items: [] }] }),
+      );
+    },
+    checksFor(settings: S): Check[] | null | undefined {
+      return state && state.key === JSON.stringify(settings) ? state.checks : undefined;
+    },
+    cancel() {
+      latest.current = null;
+      setState(null);
+    },
+  };
+}
+
+export function ConfirmButton({ checks, starting, onClick }: { checks: Check[] | null; starting: boolean; onClick: () => void }) {
+  const failed = checks?.some((c) => c.status === "failed");
+  const warned = checks?.some((c) => c.status === "warning");
+  const label = starting
+    ? "Starting…"
+    : checks === null
+      ? "Checking…"
+      : failed
+        ? "Fix the failed checks first"
+        : warned
+          ? "Start anyway"
+          : "Confirm and start";
+  return (
+    <button className="primary" disabled={starting || checks === null || failed} onClick={onClick}>
+      {label}
+    </button>
+  );
+}
+
 export default function NewRun() {
   const [options, setOptions] = useState<Options | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +89,7 @@ export default function NewRun() {
   const [board, setBoard] = useState(true);
   const [admonModel, setAdmonModel] = useState(DEFAULT);
   const [latencyMs, setLatencyMs] = useState(5000);
-  const [confirming, setConfirming] = useState(false);
+  const review = useChecks(api.runChecks);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
@@ -62,6 +111,7 @@ export default function NewRun() {
     admon_model: board ? admonModel || null : null,
     latency_ms: latencyMs,
   };
+  const checks = review.checksFor(settings);
 
   const start = () => {
     setStarting(true);
@@ -71,7 +121,7 @@ export default function NewRun() {
       (e: Error) => {
         setError(e.message);
         setStarting(false);
-        setConfirming(false);
+        review.cancel();
       },
     );
   };
@@ -158,7 +208,7 @@ export default function NewRun() {
           </div>
         )}
         <div className="row">
-          <button className="primary" disabled={starting || (source === "repo" && !repo.trim())} onClick={() => setConfirming(true)}>
+          <button className="primary" disabled={starting || (source === "repo" && !repo.trim())} onClick={() => review.run(settings)}>
             Start
           </button>
         </div>
@@ -173,7 +223,7 @@ export default function NewRun() {
               : `Estimated, from past audits with ${auditorResolved}${board ? ` (plus AdMon on ${admonResolved})` : ""}`
           }
         />
-        {confirming ? (
+        {checks !== undefined ? (
           <Callout tone="warn" title="This run calls OpenAI with your key">
             <div className="stack" style={{ gap: 10 }}>
               <span>
@@ -181,11 +231,10 @@ export default function NewRun() {
                 {source === "case" ? caseId : repo} with {auditorResolved}
                 {board ? ` and AdMon on ${admonResolved}` : ""}.
               </span>
+              <Checklist checks={checks} />
               <div className="row">
-                <button className="primary" disabled={starting} onClick={start}>
-                  {starting ? "Starting…" : "Confirm and start"}
-                </button>
-                <button className="ghost" onClick={() => setConfirming(false)}>
+                <ConfirmButton checks={checks} starting={starting} onClick={start} />
+                <button className="ghost" onClick={review.cancel}>
                   Cancel
                 </button>
               </div>
@@ -193,7 +242,7 @@ export default function NewRun() {
           </Callout>
         ) : (
           <span className="small muted">
-            Start asks for confirmation first. The server builds every command from these fields, and keys never reach
+            Start runs the checks, then asks for confirmation. The server builds every command from these fields, and keys never reach
             this page.
           </span>
         )}

@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -28,6 +29,7 @@ CACHE_DIR = Path(
 GAMES_FILE = Path(__file__).with_name("games.toml")
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
+_WORKTREES = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -137,7 +139,6 @@ def checkout_case(case: Case, out: Path | None = None) -> Iterator[Path]:
     is a temporary directory, removed afterwards; with `out` it is kept for inspection (`git -C
     <out> diff` shows every change). A change that does not apply removes it either way.
     """
-    repo = ensure_upstream(case.upstream)
     temp = None
     if out is None:
         temp = Path(tempfile.mkdtemp(prefix=f"corvint-{case.case_id}-"))
@@ -146,7 +147,10 @@ def checkout_case(case: Case, out: Path | None = None) -> Iterator[Path]:
         target = out.resolve()
         if target.exists() and any(target.iterdir()):
             raise CheckoutError(f"{target} exists and is not empty")
-    _git(repo, "worktree", "add", "--detach", str(target), case.upstream.commit)
+    # `ensure_upstream` prunes worktrees, which must not race another thread's `worktree add`
+    with _WORKTREES:
+        repo = ensure_upstream(case.upstream)
+        _git(repo, "worktree", "add", "--detach", str(target), case.upstream.commit)
     keep = False
     try:
         for change in case.changes:
@@ -157,7 +161,8 @@ def checkout_case(case: Case, out: Path | None = None) -> Iterator[Path]:
         yield target
     finally:
         if not keep:
-            _git(repo, "worktree", "remove", "--force", str(target))
+            with _WORKTREES:
+                _git(repo, "worktree", "remove", "--force", str(target))
             if temp is not None:
                 shutil.rmtree(temp, ignore_errors=True)
 

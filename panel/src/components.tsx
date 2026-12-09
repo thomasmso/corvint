@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { RunStatus } from "./api";
+import type { Check, RunStatus } from "./api";
 
 export function Stat({ value, label, tone }: { value: ReactNode; label: string; tone?: "good" | "bad" | "warn" }) {
   return (
@@ -48,6 +48,40 @@ export function counted(rules: string[]): string {
     .sort((a, b) => b[1] - a[1])
     .map(([rule, n]) => (n > 1 ? `${rule} ×${n}` : rule))
     .join(", ");
+}
+
+const CHECK_MARK: Record<Check["status"], [string, string]> = {
+  passed: ["✓", "tone-good"],
+  warning: ["!", "tone-warn"],
+  failed: ["✗", "tone-bad"],
+  skipped: ["–", "faint"],
+};
+
+/** The checks before a run starts, one line each, with the cases a warning is about. */
+export function Checklist({ checks }: { checks: Check[] | null }) {
+  if (checks === null) return <span className="small muted">Running the checks…</span>;
+  return (
+    <div className="stack small" style={{ gap: 6 }}>
+      {checks.map((check) => {
+        const [mark, tone] = CHECK_MARK[check.status];
+        return (
+          <div key={check.name} className="stack" style={{ gap: 2 }}>
+            <span>
+              <span className={`mono ${tone}`}>{mark}</span> <span className="strong">{check.name}</span>{" "}
+              <span className="muted">{check.detail}</span>
+            </span>
+            {check.items.length > 0 && (
+              <ul className="mono" style={{ margin: 0, paddingLeft: 18, maxHeight: 180, overflow: "auto" }}>
+                {check.items.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export function Loading({ error }: { error?: string | null }) {
