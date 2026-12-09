@@ -103,8 +103,9 @@ RULES: tuple[Rule, ...] = (
         "AppLovin SDK older than the newest release",
         RuleText(
             "inspect_app_project reports allows_latest_version false for AppLovinSDK: its Podfile "
-            "constraint excludes latest_sdk_version (in a RoboVM app, for the "
-            "robopods-applovinsdk-ios binding: the SDK version it wraps is older).",
+            "constraint excludes latest_sdk_version (in a RoboVM app: the native AppLovinSDK the "
+            "Gradle build downloads, or without one the SDK version the robopods-applovinsdk-ios "
+            "binding wraps, is older).",
             "allows_latest_version is true or null. Never judge versions yourself.",
             "'AppLovinSDK'",
         ),

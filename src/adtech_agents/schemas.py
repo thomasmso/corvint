@@ -66,9 +66,11 @@ class IosProjectInfo(BaseModel):
     """
     dependencies: list[GradleDependency | Dependency]
     """
-    Pods; for RoboVM the robopods-applovinsdk-ios binding (a Gradle dependency, whose
-    `allows_latest_version` compares the AppLovinSDK version it wraps) and the AppLovin frameworks
-    `robovm.xml` links, which have no version.
+    Pods; for RoboVM the robopods-applovinsdk-ios binding (a Gradle dependency), the native
+    AppLovinSDK download in the Gradle build if there is one, and the AppLovin frameworks
+    `robovm.xml` links, which have no version. The download's `allows_latest_version` compares
+    the native version; without a download, the binding's compares the AppLovinSDK version it
+    wraps.
     """
     info_plists: list[InfoPlist]
     latest_sdk_version: str

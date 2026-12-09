@@ -8,7 +8,7 @@ from adtech_agents.config import Config
 from adtech_agents.reference_data import load_reference_data
 from adtech_agents.schemas import AndroidProjectInfo, GradleDependency, IosProjectInfo
 from adtech_agents.tools.inspect_app_project import UnsupportedProjectError, inspect_app_project
-from adtech_agents.tools.robovm_project import SDK_BINDING
+from adtech_agents.tools.robovm_project import NATIVE_SDK, SDK_BINDING
 from tests.conftest import REFERENCE_DATA, MakeRepo
 
 SNAPSHOT = load_reference_data(REFERENCE_DATA)
@@ -92,6 +92,27 @@ def test_binding_version(
     [binding] = [d for d in _ios(make_repo(files)).dependencies if d.name == SDK_BINDING]
     assert binding.version == version
     assert binding.allows_latest_version is allows
+
+
+NATIVE_URL = "https://artifacts.applovin.com/ios/com/applovin/applovin-sdk/applovin-ios-sdk-{}.zip"
+
+
+@pytest.mark.parametrize(
+    ("native", "allows"), [(SNAPSHOT.latest_sdk_version, True), ("13.6.4", False)]
+)
+def test_native_download_decides_sdk_version(
+    make_repo: MakeRepo, native: str, allows: bool
+) -> None:
+    files = _module(f'"{SDK_BINDING}:13.6.4.0"')
+    files["ios/build.gradle"] += f'def maxFrameworks = [\n    "{NATIVE_URL.format(native)}",\n]\n'
+    dependencies = _ios(make_repo(files)).dependencies
+    [binding] = [d for d in dependencies if d.name == SDK_BINDING]
+    assert binding.allows_latest_version is None
+    [download] = [
+        d for d in dependencies if d.source_file == "ios/build.gradle" and d is not binding
+    ]
+    assert (download.name, download.version, download.line) == (NATIVE_SDK, native, 5)
+    assert download.allows_latest_version is allows
 
 
 def test_framework_without_binding_counts(make_repo: MakeRepo) -> None:

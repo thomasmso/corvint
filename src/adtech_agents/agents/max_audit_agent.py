@@ -108,8 +108,9 @@ _IOS_STEPS = """\
 
 _IOS_INSPECT = """\
 1. Call inspect_app_project: Podfiles, AppLovin pods with their declared version constraints,
-   whether the AppLovinSDK constraint allows latest_sdk_version (for RoboVM: the binding and the
-   frameworks robovm.xml links), and per Info.plist the SDK key,
+   whether the AppLovinSDK constraint allows latest_sdk_version (for RoboVM: the binding, the
+   native AppLovinSDK the Gradle build downloads and the frameworks robovm.xml links), and per
+   Info.plist the SDK key,
    NSUserTrackingUsageDescription, GADApplicationIdentifier and SKAdNetwork IDs missing from
    AppLovin's list."""
 

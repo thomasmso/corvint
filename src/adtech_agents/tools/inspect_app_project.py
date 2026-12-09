@@ -39,8 +39,9 @@ TOOL_DESCRIPTIONS: dict[Platform, str] = {
     "ios": (
         "Detected platform; Podfile paths and AppLovin pods (version constraints exactly as "
         "written, and for AppLovinSDK whether the constraint allows latest_sdk_version), or for "
-        "RoboVM apps (robovm true) the robopods-applovinsdk-ios binding in the Gradle build and "
-        "the AppLovin frameworks robovm.xml links; and per "
+        "RoboVM apps (robovm true) the robopods-applovinsdk-ios binding and any native "
+        "AppLovinSDK download in the Gradle build and the AppLovin frameworks robovm.xml links; "
+        "and per "
         "Info.plist whether AppLovinSdkKey, NSUserTrackingUsageDescription and "
         "GADApplicationIdentifier are set, how many SKAdNetwork IDs it lists and which of "
         "AppLovin's are missing. Call this first."

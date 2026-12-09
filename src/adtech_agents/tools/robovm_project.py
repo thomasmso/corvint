@@ -1,8 +1,8 @@
 """
 Project inspection for iOS apps written in Java and built with RoboVM (e.g. libGDX games), which
-call the MAX SDK through the robopods-applovinsdk-ios Java bindings: the binding dependency in the
-module's Gradle build, the AppLovin frameworks linked in `robovm.xml`, and the Info.plist that
-`robovm.xml` names.
+call the MAX SDK through the robopods-applovinsdk-ios Java bindings: the binding dependency and any
+download of the native AppLovinSDK in the module's Gradle build, the AppLovin frameworks linked in
+`robovm.xml`, and the Info.plist that `robovm.xml` names.
 
 A RoboVM module only counts when it uses MAX: cross-platform games often keep one that nobody
 ships, which is not an iOS app to audit.
@@ -31,6 +31,10 @@ _FRAMEWORK_RE = re.compile(r"<framework>\s*(AppLovin[\w-]*)\s*</framework>")
 _INFO_PLIST_RE = re.compile(r"<iosInfoPList>\s*([^<]+?)\s*</iosInfoPList>")
 # Binding 13.7.0.0 wraps AppLovinSDK 13.7.0; older bindings (1.46.0-1.56.0) have no such rule
 _BINDING_VERSION_RE = re.compile(r"^(1[3-9]|[2-9]\d)\.(\d+)\.(\d+)\.\d+$")
+# AppLovin's download of the native framework, for apps that fetch it in the build instead of
+# through CocoaPods; the binding can lag it by a patch release
+_NATIVE_SDK_RE = re.compile(r"applovin-ios-sdk-(\d+(?:\.\d+)+)\.zip")
+NATIVE_SDK = "AppLovinSDK"
 
 
 def robovm_modules(root: Path, files: list[str]) -> list[str]:
@@ -58,8 +62,9 @@ def inspect_robovm_module(
 ) -> tuple[list[str], list[Dependency], list[str]]:
     """
     `(dependency files, dependencies, Info.plist paths)` of the RoboVM module in `directory`.
-    The binding's version is resolved like an Android dependency's, and `allows_latest_version`
-    compares the AppLovinSDK version it wraps.
+    The binding's version is resolved like an Android dependency's. When the build downloads the
+    native AppLovinSDK, that download is listed with its version and decides
+    `allows_latest_version`; otherwise the binding's does, from the AppLovinSDK version it wraps.
     """
     prefix = f"{directory}/" if directory else ""
     build_files = [
@@ -70,6 +75,18 @@ def inspect_robovm_module(
     contents = {f: strip_comments(read_text(root / f) or "") for f in gradle_files}
     properties = {f: read_text(root / f) or "" for f in property_files}
 
+    native: list[Dependency] = [
+        Dependency(
+            name=NATIVE_SDK,
+            version=match.group(1),
+            source_file=file,
+            line=number,
+            allows_latest_version=allows_version(match.group(1), latest_sdk_version),
+        )
+        for file in build_files
+        for number, line in enumerate(contents[file].splitlines(), start=1)
+        if (match := _NATIVE_SDK_RE.search(line))
+    ]
     dependencies: list[Dependency] = []
     for file in build_files:
         for number, line in enumerate(contents[file].splitlines(), start=1):
@@ -92,10 +109,13 @@ def inspect_robovm_module(
                     line=number,
                     resolved_version=resolved,
                     allows_latest_version=(
-                        allows_version(sdk_version, latest_sdk_version) if sdk_version else None
+                        allows_version(sdk_version, latest_sdk_version)
+                        if sdk_version and not native
+                        else None
                     ),
                 )
             )
+    dependencies.extend(native)
 
     config_file = f"{prefix}{ROBOVM_CONFIG}"
     info_plists: list[str] = []
