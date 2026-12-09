@@ -1,8 +1,8 @@
 {
-  "latest_sdk_version": "13.7.0",
+  "latest_sdk_version": "13.7.1",
   "adapter_versions": {
-    "AppLovinMediationGoogleAdapter": "13.11.0.0",
-    "AppLovinMediationUnityAdsAdapter": "4.21.0.1"
+    "AppLovinMediationGoogleAdapter": "13.13.0.0",
+    "AppLovinMediationUnityAdsAdapter": "4.22.0.0"
   },
   "skadnetwork_ids": [
     "22mmun2rn5.skadnetwork",
@@ -96,6 +96,7 @@
     "gta9lk7p23.skadnetwork",
     "hb56zgv37p.skadnetwork",
     "hdw39hrw9y.skadnetwork",
+    "hjevpa356n.skadnetwork",
     "hs6bdukanm.skadnetwork",
     "k674qkevps.skadnetwork",
     "kbd757ywx3.skadnetwork",

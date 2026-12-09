@@ -18,11 +18,10 @@ are plausible project content, not claims about what is current. The SDK key and
 random strings; the AdMob app ID is Google's public sample ID. No `Podfile.lock` or `Pods/` is
 committed.
 
-`tests/evals/reference_data.json` is fixture data too: a snapshot of the reference data (newest
-AppLovinSDK 13.7.0 and AppLovin's 152 SKAdNetwork IDs) taken on 2026-11-05, used by the evals and
-by `tests/generate_fixtures.py`. The Android fields (newest applovin-sdk 13.7.1, Google adapter
-25.5.0.0, Unity Ads adapter 4.22.0.0) were added on 2026-12-07; the iOS fields were left as they were
-so the iOS evals don't change.
+`tests/evals/reference_data.json` is fixture data too: a snapshot of the reference data taken on
+2026-12-08 (newest AppLovinSDK 13.7.1 and applovin-sdk 13.7.1, AppLovin's 153 SKAdNetwork IDs),
+used by the evals and by `tests/generate_fixtures.py`. The previous iOS snapshot (2026-11-05) had
+AppLovinSDK 13.7.0 and 152 IDs; iOS eval results from before the refresh ran against it.
 
 | Defect (fixture suffix) | Swift | Objective-C | Change from the clean app |
 | --- | --- | --- | --- |
