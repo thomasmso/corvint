@@ -316,8 +316,14 @@ model.
 
 **The message board.** `adtech audit --board FILE` runs AdMon next to the auditor. The auditor
 learns who else is on the board and can post a question or a claim to AdMon and wait for the
-reply; AdMon answers from the MAX account. Every message, plus a note for each tool call (with how
-long the MAX API made it wait), is appended to `FILE` as one JSON line:
+reply; AdMon answers from the MAX account. AdMon is one agent for the whole run: when the run
+starts it is told which platforms are audited and reads the account overview for them (the
+account, those apps and their ad units), and each question continues that conversation. Its
+context is managed: it keeps the overview plus its last `ADMON_KEPT_EXCHANGES` exchanges (default
+3; a question, its lookups and the answer), so a long run neither outgrows the model's context
+nor re-sends every old lookup on each turn. Every message, a note when each agent is spawned, and
+a note for each tool call (with how long the MAX API made it wait) are appended to `FILE` as one
+JSON line:
 
 ```bash
 uv run adtech audit --repo ./MyGame --board /tmp/board.jsonl --max-api http://127.0.0.1:8765

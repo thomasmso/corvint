@@ -84,7 +84,7 @@ export default function RunView({ runId }: { runId: string }) {
 
   const start = record.started_at;
   const end = record.finished_at ?? now;
-  const admonNotes = messages.filter((m) => m.sender === "admon" && m.kind === "note");
+  const admonNotes = messages.filter((m) => m.sender === "admon" && m.kind === "note" && m.waited_ms !== null);
   const waited = admonNotes.reduce((sum, m) => sum + (m.waited_ms ?? 0), 0);
   const replies = new Map(messages.filter((m) => m.reply_to).map((m) => [m.reply_to!, m]));
   const said = messages.filter((m) => m.kind !== "note");
@@ -364,6 +364,7 @@ function Bubble({
       (m) =>
         m.sender === message.sender &&
         m.kind === "note" &&
+        m.waited_ms !== null &&
         asking &&
         m.timestamp >= asking.timestamp &&
         m.timestamp <= message.timestamp,

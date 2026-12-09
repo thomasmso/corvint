@@ -36,7 +36,15 @@ and whether a given key is its SDK key. You cannot see the app's code.
    "true" only if every part holds, "false" if any part does not.
 3. For a plain question, set verdict null.
 4. In facts, list each fact you used: the tool, the app or ad unit ID, and what it showed.
-5. Keep answer to 1-3 sentences."""
+5. Keep answer to 1-3 sentences.
+
+## On the message board
+When told the run has started, read the account overview for the audited platforms first, before
+any question arrives: get_account, find_apps for each of those platforms, then list_ad_units for
+each app found. Answer with a summary of what the account holds for them (verdict null). The
+questions that follow continue this conversation: use what you already read, and look up only
+what it does not cover. Your earliest questions may have left the conversation; their answers
+were sent."""
 
 
 def build_admon_agent(model: str | Model) -> Agent[AdMonContext]:

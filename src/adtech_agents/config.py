@@ -27,6 +27,9 @@ class Config:
     # Its own model, apart from the auditor's (`OPENAI_DEFAULT_MODEL`): the weakest by default.
     ADMON_MODEL: str = field(default_factory=lambda: os.environ.get("ADMON_MODEL", "gpt-5-nano"))
     ADMON_MAX_TURNS: int = 15
+    # On the board AdMon keeps its read of the account plus its last few exchanges (a question,
+    # the lookups it led to and the answer); older ones leave its context, not the board
+    ADMON_KEPT_EXCHANGES: int = 3
     # When the auditor finishes with questions it never got the reply to: how long to wait for
     # those replies before the auditor gets one turn to revise its report with them
     BOARD_LATE_REPLY_WAIT_SECONDS: float = 120.0

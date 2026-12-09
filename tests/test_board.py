@@ -5,7 +5,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from agents import Agent, FunctionTool
@@ -22,13 +22,21 @@ from adtech_agents.schemas import AccountFact, AdMonAnswer, AgentOutput, AuditRe
 from adtech_agents.tools.board_tools import wait_for_reply_tool, with_board
 from adtech_agents.tools.common import AuditContext
 from adtech_agents.workflows import audit_max_integration_workflow as workflow
-from adtech_agents.workflows.board_workflow import BoardRun, serve_admon
+from adtech_agents.workflows.board_workflow import (
+    BoardRun,
+    Conversation,
+    serve_admon,
+    start_message,
+)
 from tests.conftest import REFERENCE_DATA, MakeRepo
 from tests.real_world.max_account import FAKE_SDK_KEY, max_account, running_max_api
 from tests.scripted_model import ScriptedModel, call, reply
 
 SNAPSHOT = load_reference_data(REFERENCE_DATA)
 API_KEY = "test-api-key"
+READ_ACCOUNT = reply(
+    AdMonAnswer(answer="Two apps with their ad units.", verdict=None, facts=[]).model_dump_json()
+)
 
 
 def _lines(path: Path) -> list[BoardMessage]:
@@ -158,12 +166,16 @@ def test_with_board_lists_the_other_members_and_adds_the_tools() -> None:
 
 def test_admon_answers_a_question_with_an_answer_not_a_verdict(tmp_path: Path) -> None:
     admon = ScriptedModel(
-        [reply(AdMonAnswer(answer="Which app?", verdict="unknown", facts=[]).model_dump_json())]
+        [
+            READ_ACCOUNT,
+            reply(AdMonAnswer(answer="Which app?", verdict="unknown", facts=[]).model_dump_json()),
+        ]
     )
 
     async def scenario(ctx: Context) -> BoardMessage:
         board = Board(tmp_path / "board.jsonl")
-        task = asyncio.create_task(serve_admon(BoardRun(board, "http://127.0.0.1:1", admon), ctx))
+        run = BoardRun(board, "http://127.0.0.1:1", admon)
+        task = asyncio.create_task(serve_admon(run, ctx, ["android"]))
         question = await board.post("auditor", "admon", "question", "What ad units exist?")
         found = await board.wait_for("auditor", 10, reply_to=question.id)
         task.cancel()
@@ -181,11 +193,13 @@ def test_admon_answers_a_question_with_an_answer_not_a_verdict(tmp_path: Path) -
 def test_admon_checks_a_key_from_the_code(tmp_path: Path) -> None:
     key = "k" * 86
     answer = AdMonAnswer(answer=f"{key} is not it.", verdict="false", facts=[])
-    admon = ScriptedModel([call("check_sdk_key", candidate=key), reply(answer.model_dump_json())])
+    admon = ScriptedModel(
+        [READ_ACCOUNT, call("check_sdk_key", candidate=key), reply(answer.model_dump_json())]
+    )
 
     async def scenario(url: str, ctx: Context) -> BoardMessage:
         board = Board(tmp_path / "board.jsonl")
-        task = asyncio.create_task(serve_admon(BoardRun(board, url, admon), ctx))
+        task = asyncio.create_task(serve_admon(BoardRun(board, url, admon), ctx, ["android"]))
         claim = await board.post("auditor", "admon", "claim", f"Claim: {key} is the SDK key.")
         found = await board.wait_for("auditor", 10, reply_to=claim.id)
         task.cancel()
@@ -199,8 +213,35 @@ def test_admon_checks_a_key_from_the_code(tmp_path: Path) -> None:
         finally:
             ctx.shutdown()
     assert verdict.body.startswith("false: ")
-    assert key in json.dumps(admon.inputs[0])
-    assert '"matches": false' in json.dumps(admon.inputs[1]).replace('\\"', '"')
+    assert key in json.dumps(admon.inputs[1])
+    assert '"matches": false' in json.dumps(admon.inputs[2]).replace('\\"', '"')
+
+
+def test_admon_keeps_its_read_of_the_account_and_its_last_exchanges() -> None:
+    conversation = Conversation(kept=2)
+    conversation.overview = [{"role": "user", "content": "start"}, _said("overview")]
+    assert not conversation.empty
+    for n in range(1, 4):
+        task = conversation.task(f"q{n}")
+        # what the run returns: its input, then the lookups and answer it added
+        conversation.add(task, _result([*task, _said(f"a{n}")]))
+    contents = [item.get("content") for item in conversation.task("q4")]
+    assert contents == ["start", "overview", "q2", "a2", "q3", "a3", "q4"]
+
+
+def _said(answer: str) -> Any:
+    return {"role": "assistant", "content": answer}
+
+
+def _result(items: list[Any]) -> Any:
+    return cast(Any, SimpleNamespace(to_input_list=lambda: items))
+
+
+def test_admon_is_told_what_is_audited() -> None:
+    assert start_message(["ios", "android"]) == (
+        "The run has started: an audit of the iOS and Android app. Read the account overview "
+        "for ios, android now, before any question arrives."
+    )
 
 
 def _audit_with_admon(
@@ -230,7 +271,7 @@ def _audit_with_admon(
         facts=[AccountFact(tool="get_ad_unit", object_id=unit.id, fact="format rewarded")],
     )
     admon = ScriptedModel(
-        [call("get_ad_unit", ad_unit_id=unit.id), reply(answer.model_dump_json())]
+        [READ_ACCOUNT, call("get_ad_unit", ad_unit_id=unit.id), reply(answer.model_dump_json())]
     )
 
     def build_with_model(
@@ -265,9 +306,9 @@ def test_audit_with_admon_on_the_board(
     def steps(claim: str) -> list[Any]:
         return [
             call("inspect_app_project"),
-            # m1 is the note for inspect_app_project
+            # m1-m3 are the spawn notes and AdMon's read of the account, m4 is inspect_app_project's
             call("post_message", to="admon", kind="claim", body=claim, refs=None, reply_to=None),
-            call("wait_for_reply", message_id="m2", timeout_seconds=30),
+            call("wait_for_reply", message_id="m5", timeout_seconds=30),
             _output("Checked with AdMon."),
         ]
 
@@ -277,20 +318,31 @@ def test_audit_with_admon_on_the_board(
     assert report.summary == "Checked with AdMon."
     assert [(m.sender, m.recipient, m.kind) for m in messages] == [
         ("auditor", "all", "note"),
+        ("admon", "all", "note"),
+        ("admon", "all", "note"),
+        ("auditor", "all", "note"),
         ("auditor", "admon", "claim"),
         ("admon", "auditor", "status"),
         ("admon", "all", "note"),
         ("admon", "auditor", "verdict"),
     ]
-    status, note, verdict = messages[2:]
-    assert status.reply_to == "m2"
+    spawned, admon_spawned, overview = messages[:3]
+    assert spawned.body == "Spawned for the Android audit on ScriptedModel"
+    assert admon_spawned.body == "Spawned for this run on ScriptedModel"
+    assert overview.body == "Read the account: Two apps with their ad units."
+    assert spawned.waited_ms is None and overview.waited_ms is None
+    status, note, verdict = messages[5:]
+    assert status.reply_to == "m5"
     assert note.body.startswith("Looking up ad units in the MAX account")
     assert note.waited_ms is not None
-    assert verdict.reply_to == "m2"
+    assert verdict.reply_to == "m5"
     assert verdict.body.startswith("false: ")
     assert verdict.refs[0].value == unit_id
-    # AdMon got the claim; the auditor got AdMon's verdict back from wait_for_reply
-    assert "is the Android interstitial ad unit" in json.dumps(admon.inputs[0])
+    # One AdMon conversation: the claim follows its read of the account, which only it got
+    assert "audit of the Android app" in json.dumps(admon.inputs[0])
+    assert "Two apps with their ad units" in json.dumps(admon.inputs[1])
+    assert "is the Android interstitial ad unit" in json.dumps(admon.inputs[1])
+    # The auditor got AdMon's verdict back from wait_for_reply
     assert "rewarded unit, not an interstitial" in json.dumps(auditor.inputs[3])
     assert len(auditor.inputs) == 4
 
@@ -308,10 +360,8 @@ def test_auditor_that_finishes_without_waiting_revises_with_the_late_reply(
 
     report, messages, auditor, _, _ = _audit_with_admon(make_repo, monkeypatch, tmp_path, steps)
     assert report.summary == "Revised with AdMon's verdict."
-    waiting = next(
-        m for m in messages if m.sender == "auditor" and m.kind == "note" and m.id != "m1"
-    )
-    assert waiting.body == "Waiting for the replies to m2"
+    waiting = next(m for m in messages if m.body.startswith("Waiting"))
+    assert waiting.body == "Waiting for the replies to m5"
     # The revision run continues the first one, with the verdict as data
     revision = json.dumps(auditor.inputs[3])
     assert "came after you finished" in revision

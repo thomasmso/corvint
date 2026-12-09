@@ -55,7 +55,8 @@ async def audit_max_integration(
     projects = inspect_app_project(root, ctx.config, reference_data)
     if board is None:
         return await _audit(root, ctx, reference_data, auditor, projects, None)
-    admon = asyncio.create_task(serve_admon(board, ctx))
+    platforms = [p.platform for p in projects]
+    admon = asyncio.create_task(serve_admon(board, ctx, platforms))
     try:
         return await _audit(
             root, ctx, reference_data, auditor, projects, BoardSeat(board.board, "auditor")
@@ -110,22 +111,23 @@ async def _run_auditor(
         agent = with_board(agent, seat.member)
     context = AuditContext(repo_root=root, projects=projects, board_seat=seat)
 
-    async def run(task: str | list[TResponseInputItem]) -> RunResult:
+    async def run(task: str | list[TResponseInputItem], spawned: str | None) -> RunResult:
         return await Runner.run(
             agent,
             task,
             context=context,
             max_turns=ctx.config.MAX_TURNS,
-            hooks=StepLogger(seat),
+            hooks=StepLogger(seat, spawned),
             run_config=RunConfig(tracing_disabled=True),
         )
 
     start = len(seat.board.messages) if seat is not None else 0
-    result = await run(TASK)
+    audit = " and ".join(PLATFORM_NAMES[p] for p in platforms)
+    result = await run(TASK, f"the {audit} audit")
     if seat is not None:
         late = await _late_replies(seat, start, ctx.config.BOARD_LATE_REPLY_WAIT_SECONDS)
         if late:
-            result = await run([*result.to_input_list(), _late_replies_input(late)])
+            result = await run([*result.to_input_list(), _late_replies_input(late)], None)
     return result.final_output_as(AgentOutput)
 
 

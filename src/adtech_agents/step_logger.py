@@ -32,12 +32,16 @@ class StepLogger(RunHooks[Any]):
     turn: int
     started: float
 
-    def __init__(self, seat: BoardSeat | None = None) -> None:
+    def __init__(self, seat: BoardSeat | None = None, spawned: str | None = None) -> None:
         self.turn = 0
         self.started = time.monotonic()
         self.seat = seat
         """
         When set, each tool call (other than the board's own) is posted to the board as a note.
+        """
+        self.spawned = spawned
+        """
+        What the agent is for, e.g. "the Android audit": its start is posted to the board as a note.
         """
         self._tool_started: dict[str, float] = {}
 
@@ -46,6 +50,14 @@ class StepLogger(RunHooks[Any]):
         subject = context.context
         where = f" on {subject.repo_root.name}" if isinstance(subject, AuditContext) else ""
         logging.info(f"{agent.name}: started{where}")
+        if self.seat is not None and self.spawned is not None:
+            with contextlib.suppress(BoardError):
+                await self.seat.board.post(
+                    self.seat.member,
+                    "all",
+                    "note",
+                    f"Spawned for {self.spawned} on {model_name(agent)}",
+                )
 
     async def on_llm_start(
         self,
