@@ -10,6 +10,10 @@ The control panel's HTTP server (`adtech panel`): the built page from `PANEL_DIS
     POST /api/runs/checks        the checks before a run starts (`RunSettings`; see preflight.py)
     POST /api/suites/checks      the checks before a suite starts (`SuiteSettings`)
     POST /api/runs/{id}/stop     stop a run or a suite
+    GET  /api/runs/{id}/app      running a case run's app on the Android emulator: state and log
+    GET  /api/runs/{id}/app/screen.png   the device's screen when it ended
+    POST /api/runs/{id}/app      run it (see `Launcher.start_app`)
+    POST /api/runs/{id}/app/stop stop it
     GET  /api/jobs/{name}        one Harbor job, per trial, with how the panel launched it
     GET  /api/options            cases, suites, models and costs for the New run form
 
@@ -35,14 +39,16 @@ from agents.models import get_default_model
 from pydantic import BaseModel, ValidationError
 
 from adtech_agents.config import Config
-from adtech_agents.panel.launcher import Launcher
+from adtech_agents.panel.launcher import APP_SUFFIX, Launcher, RunFailed
 from adtech_agents.panel.preflight import Check, run_checks, suite_checks
 from adtech_agents.panel.runs import (
     SUITE_NAMES,
     RunSettings,
     SuiteSettings,
+    app_folder,
     job_detail,
     list_runs,
+    load_app,
     load_run,
     mark_interrupted,
     run_folder,
@@ -54,6 +60,9 @@ MAX_BODY_BYTES = 64 * 1024
 EVENT_POLL_SECONDS = 0.25
 EVENT_HEARTBEAT_SECONDS = 15.0
 AUDITOR_SUITES = ("real-world", "board", "fixtures")
+# `run-app` prints each step as a line starting with this (tests/real_world/run_app.py)
+APP_STEP = "== "
+MAX_APP_LOG_LINES = 400
 
 
 class PanelServer(ThreadingHTTPServer):
@@ -133,6 +142,10 @@ class PanelHandler(BaseHTTPRequestHandler):
                 self._run(run_id)
             case ["api", "runs", run_id, "events"]:
                 self._events(run_id)
+            case ["api", "runs", run_id, "app"]:
+                self._app(run_id)
+            case ["api", "runs", run_id, "app", "screen.png"]:
+                self._screen(run_id)
             case ["api", "jobs", name]:
                 detail = job_detail(config.HARBOR_JOBS_DIR, name, runs_dir=config.PANEL_RUNS_DIR)
                 if detail is None:
@@ -179,6 +192,21 @@ class PanelHandler(BaseHTTPRequestHandler):
                     self._json({"stopping": True})
                 else:
                     self._error(HTTPStatus.CONFLICT, "Nothing of that run can be stopped now.")
+            case ["api", "runs", run_id, "app"]:
+                if (problem := self._app_problem(run_id)) is not None:
+                    self._error(HTTPStatus.CONFLICT, problem)
+                    return
+                try:
+                    app = launcher.start_app(run_id)
+                except RunFailed as exc:
+                    self._error(HTTPStatus.CONFLICT, str(exc))
+                    return
+                self._json(app.model_dump(mode="json"), HTTPStatus.CREATED)
+            case ["api", "runs", run_id, "app", "stop"]:
+                if launcher.stop(run_id + APP_SUFFIX):
+                    self._json({"stopping": True})
+                else:
+                    self._error(HTTPStatus.CONFLICT, "The app is not running.")
             case _:
                 self._error(HTTPStatus.NOT_FOUND, "No such endpoint.")
 
@@ -221,6 +249,56 @@ class PanelHandler(BaseHTTPRequestHandler):
                 "report": None if report is None else report.model_dump(mode="json"),
             }
         )
+
+    def _app_problem(self, run_id: str) -> str | None:
+        """
+        Why the run's app cannot run on the emulator, or `None`.
+        """
+        record = load_run(self.server.config.PANEL_RUNS_DIR, run_id)
+        if record is None:
+            return "No such run."
+        case_id = record.settings.case_id
+        if case_id is None:
+            return "Only a run on a case has an app to run."
+        if not any(c["case_id"] == case_id and c.get("runnable") for c in self.server.cases()):
+            return f"{case_id} cannot run on the Android emulator."
+        return None
+
+    def _app(self, run_id: str) -> None:
+        runs_dir = self.server.config.PANEL_RUNS_DIR
+        if load_run(runs_dir, run_id) is None:
+            self._error(HTTPStatus.NOT_FOUND, "No such run.")
+            return
+        folder = app_folder(runs_dir, run_id)
+        app = load_app(runs_dir, run_id)
+        try:
+            log = (folder / "app.log").read_text(errors="replace").splitlines()
+        except OSError:
+            log = []
+        steps = [line.removeprefix(APP_STEP) for line in log if line.startswith(APP_STEP)]
+        self._json(
+            {
+                "problem": self._app_problem(run_id),
+                "record": None if app is None else app.model_dump(mode="json"),
+                "step": steps[-1] if steps else None,
+                "log": log[-MAX_APP_LOG_LINES:],
+                "screen": (folder / "screen.png").is_file(),
+            }
+        )
+
+    def _screen(self, run_id: str) -> None:
+        try:
+            folder = app_folder(self.server.config.PANEL_RUNS_DIR, run_id)
+            data = (folder / "screen.png").read_bytes()
+        except (KeyError, OSError):
+            self._error(HTTPStatus.NOT_FOUND, "No screenshot.")
+            return
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
 
     def _events(self, run_id: str) -> None:
         """

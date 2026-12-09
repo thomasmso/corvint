@@ -6,7 +6,8 @@ restarted at any time.
 A run folder holds `run.json` (`RunRecord`), and as the run goes `board.jsonl`, `audit.log`
 (the auditor's stderr), `report.json` (its stdout), `setup.log` and `max_api.log`. A suite started
 from the panel has `suite.json` (`SuiteRecord`), `setup.log` and `harbor.log` instead; its
-results are Harbor's job of the same name.
+results are Harbor's job of the same name. Running a finished run's app adds `app/` (see
+`AppRecord`).
 """
 
 from __future__ import annotations
@@ -152,6 +153,21 @@ class RunRecord(BaseModel):
     cost_usd: float | None = None
 
 
+AppStatus = Literal["running", "shown", "not_shown", "error", "stopped"]
+
+
+class AppRecord(BaseModel):
+    """
+    Running a finished run's case on the Android emulator (`python -m tests.real_world run-app`),
+    in the run's `app/` folder with its output (`app.log`) and screenshot (`screen.png`).
+    """
+
+    status: AppStatus = "running"
+    started_at: datetime
+    finished_at: datetime | None = None
+    error: str | None = None
+
+
 class RunSummary(BaseModel):
     """
     One row of the Runs list: a panel run or a Harbor job.
@@ -235,6 +251,25 @@ def save_suite(runs_dir: Path, record: SuiteRecord) -> None:
     temp.replace(folder / "suite.json")
 
 
+def app_folder(runs_dir: Path, run_id: str) -> Path:
+    return run_folder(runs_dir, run_id) / "app"
+
+
+def load_app(runs_dir: Path, run_id: str) -> AppRecord | None:
+    try:
+        path = app_folder(runs_dir, run_id) / "app.json"
+        return AppRecord.model_validate_json(path.read_text())
+    except (KeyError, OSError, ValidationError):
+        return None
+
+
+def save_app(runs_dir: Path, run_id: str, record: AppRecord) -> None:
+    folder = app_folder(runs_dir, run_id)
+    temp = folder / "app.json.tmp"
+    temp.write_text(record.model_dump_json(indent=2) + "\n")
+    temp.replace(folder / "app.json")
+
+
 def mark_interrupted(runs_dir: Path) -> None:
     """
     Runs and suites still `running` when the panel starts lost their process with the last panel.
@@ -251,6 +286,12 @@ def mark_interrupted(runs_dir: Path) -> None:
                     save_suite(runs_dir, record)
                 else:
                     save_run(runs_dir, record)
+        app = load_app(runs_dir, folder.name)
+        if app is not None and app.status == "running":
+            app.status = "error"
+            app.error = "The panel stopped while the app was running."
+            app.finished_at = datetime.now(UTC)
+            save_app(runs_dir, folder.name, app)
 
 
 def summarize_run(record: RunRecord) -> RunSummary:

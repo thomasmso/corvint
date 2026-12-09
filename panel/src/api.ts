@@ -173,6 +173,22 @@ export interface Check {
   items: string[];
 }
 
+export interface AppRecord {
+  status: "running" | "shown" | "not_shown" | "error" | "stopped";
+  started_at: string;
+  finished_at: string | null;
+  error: string | null;
+}
+
+export interface AppDetail {
+  /** Why this run's app cannot run on the emulator, or null. */
+  problem: string | null;
+  record: AppRecord | null;
+  step: string | null;
+  log: string[];
+  screen: boolean;
+}
+
 const NO_SERVER = "The panel server is not running. Start it with `adtech panel`, then reload.";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -215,4 +231,9 @@ export const api = {
   suiteChecks: (settings: SuiteSettings) => request<{ checks: Check[] }>("/api/suites/checks", post(settings)),
   stop: (id: string) => request<{ stopping: boolean }>(`/api/runs/${encodeURIComponent(id)}/stop`, post()),
   events: (id: string) => new EventSource(`/api/runs/${encodeURIComponent(id)}/events`),
+  app: (id: string) => request<AppDetail>(`/api/runs/${encodeURIComponent(id)}/app`),
+  startApp: (id: string) => request<AppRecord>(`/api/runs/${encodeURIComponent(id)}/app`, post()),
+  stopApp: (id: string) => request<{ stopping: boolean }>(`/api/runs/${encodeURIComponent(id)}/app/stop`, post()),
+  screen: (id: string, version: string) =>
+    `/api/runs/${encodeURIComponent(id)}/app/screen.png?v=${encodeURIComponent(version)}`,
 };

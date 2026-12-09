@@ -49,6 +49,19 @@ class Upstream:
 
 
 @dataclass(frozen=True)
+class AndroidRun:
+    """
+    How `run-app` installs and starts a game built with `Game.build` on the Android emulator.
+    """
+
+    apk: str
+    """
+    The built APK, relative to the checkout.
+    """
+    activity: str
+
+
+@dataclass(frozen=True)
 class Game:
     """
     One table of `games.toml`.
@@ -64,6 +77,7 @@ class Game:
     build: str
     integration_branch: str | None = None
     integration_commit: str | None = None
+    run: AndroidRun | None = None
 
     @property
     def base(self) -> Upstream:
@@ -100,7 +114,21 @@ class MaxApp:
 def load_games(path: Path = GAMES_FILE) -> dict[str, Game]:
     with path.open("rb") as file:
         tables = tomllib.load(file)["games"]
-    return {name: Game(name=name, **table) for name, table in tables.items()}
+    games = {}
+    for name, table in tables.items():
+        run = table.pop("run", None)
+        games[name] = Game(name=name, run=None if run is None else AndroidRun(**run), **table)
+    return games
+
+
+def game_of(case: Case) -> Game:
+    """
+    The game a case is built on (from its fork's URL).
+    """
+    for game in load_games().values():
+        if game.fork == case.upstream.url:
+            return game
+    raise CheckoutError(f"{case.case_id}: no game in games.toml has the fork {case.upstream.url}")
 
 
 def load_max_app(path: Path = GAMES_FILE) -> MaxApp:

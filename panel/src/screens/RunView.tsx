@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type AuditReport, type BoardMessage, type Member, type RunRecord } from "../api";
+import { api, type AppDetail, type AuditReport, type BoardMessage, type Member, type RunRecord } from "../api";
 import { Callout, Loading, Stat, StatusPill } from "../components";
 import { duration, money, seconds } from "../format";
 
@@ -104,6 +104,7 @@ export default function RunView({ runId }: { runId: string }) {
       </div>
       <Outcome record={record} />
       {error && <p className="tone-bad">{error}</p>}
+      {!running && record.settings.case_id && <AppRun runId={runId} />}
       <div className="grid-detail">
         <div className="stack" style={{ gap: 14 }}>
           {record.settings.board && <Timeline messages={messages} start={start} end={end} />}
@@ -203,7 +204,11 @@ function Outcome({ record }: { record: RunRecord }) {
   const score = record.score;
   if (!score) return <Callout title={`Finished with ${record.findings ?? 0} findings`}>Not a scored case.</Callout>;
   if (score.fp === 0 && score.fn === 0) {
-    return <Callout tone="good" title={`Passed: found all ${score.tp} expected findings, no false positives`} />;
+    const title =
+      score.tp === 0
+        ? "Passed: reported clean, as expected"
+        : `Passed: found all ${score.tp} expected findings, no false positives`;
+    return <Callout tone="good" title={title} />;
   }
   return (
     <Callout tone="bad" title={`Failed: ${score.fn} missed, ${score.fp} false positive${score.fp === 1 ? "" : "s"}`}>
@@ -218,6 +223,103 @@ function Outcome({ record }: { record: RunRecord }) {
         </div>
       ))}
     </Callout>
+  );
+}
+
+const APP_OUTCOMES: Record<string, { tone: "good" | "warn" | "bad"; title: string }> = {
+  shown: { tone: "good", title: "The interstitial showed" },
+  not_shown: { tone: "warn", title: "No interstitial on screen in time" },
+  error: { tone: "bad", title: "Running the app failed" },
+  stopped: { tone: "warn", title: "Stopped" },
+};
+
+/** Build the run's case and run it on the Android emulator until its interstitial shows. */
+function AppRun({ runId }: { runId: string }) {
+  const [app, setApp] = useState<AppDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const running = app?.record?.status === "running";
+
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      api.app(runId).then(
+        (detail) => live && setApp(detail),
+        (e: Error) => live && setError(e.message),
+      );
+    load();
+    if (!running) return () => void (live = false);
+    const timer = window.setInterval(load, 1000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [runId, running]);
+
+  if (!app) return null;
+  const record = app.record;
+  if (app.problem && !record) return null;
+  const outcome = record && !running ? APP_OUTCOMES[record.status] : null;
+  const start = () => {
+    setError(null);
+    api.startApp(runId).then(
+      () => api.app(runId).then(setApp),
+      (e: Error) => setError(e.message),
+    );
+  };
+
+  return (
+    <div className="card">
+      <div className="card-header">
+        <span className="strong">The app on the Android emulator</span>
+        <span className="spacer" />
+        {running ? (
+          <button className="danger" onClick={() => api.stopApp(runId).catch((e: Error) => setError(e.message))}>
+            Stop
+          </button>
+        ) : (
+          <button className="primary" onClick={start} disabled={app.problem !== null}>
+            {record ? "Run the app again" : "Run the app"}
+          </button>
+        )}
+      </div>
+      <div className="card-body stack" style={{ gap: 10 }}>
+        {!record && (
+          <p className="small muted">
+            Builds this case, starts it on the emulator (booting it if needed) and waits for the interstitial. The
+            first launch shows AppLovin's privacy prompt: tap Continue in the emulator window.
+          </p>
+        )}
+        {running && record && (
+          <div className="small muted row">
+            <span className="dot pulse" style={{ color: "var(--accent)" }} />
+            {app.step ?? "Starting"}… {Math.round(seconds(record.started_at, new Date().toISOString()))} s
+          </div>
+        )}
+        {outcome && (
+          <Callout tone={outcome.tone} title={outcome.title}>
+            {record?.error}
+          </Callout>
+        )}
+        {error && <p className="tone-bad">{error}</p>}
+        {app.screen && !running && record && (
+          <img
+            src={api.screen(runId, record.finished_at ?? record.started_at)}
+            alt="The emulator's screen when the app run ended"
+            style={{ maxHeight: 520, alignSelf: "flex-start", borderRadius: "var(--radius)", border: "1px solid var(--stroke)" }}
+          />
+        )}
+        {app.log.length > 0 && (
+          <div className="stack" style={{ gap: 6 }}>
+            <button className="work-toggle" onClick={() => setOpen(!open)}>
+              <span>{open ? "▾" : "▸"}</span>
+              <span>Build and device log · {app.log.length} lines</span>
+            </button>
+            {open && <div className="log">{app.log.join("\n")}</div>}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 

@@ -111,6 +111,8 @@ class Config:
     PANEL_SETUP_TIMEOUT_SECONDS: float = 120.0
     # Exporting a suite as Harbor tasks (the real-world suite checks out every case)
     PANEL_EXPORT_TIMEOUT_SECONDS: float = 1800.0
+    # Building a case and running it on the emulator until its ad shows
+    PANEL_APP_TIMEOUT_SECONDS: float = 1800.0
 
     # --- Parallelism ---
     THREAD_POOL_SIZE: int = 8

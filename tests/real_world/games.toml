@@ -36,6 +36,12 @@ platforms = ["android"]
 # Builds as max_app.android_package when `applovinPackageName` is set
 build = "./gradlew :android:assembleDebug"
 
+# For `python -m tests.real_world run-app`: the built APK and the activity it starts with. The
+# interstitial shows on the launch screen once it has loaded
+[games.shattered-pixel-dungeon.run]
+apk = "android/build/outputs/apk/debug/android-debug.apk"
+activity = "com.shatteredpixel.shatteredpixeldungeon.android.AndroidLauncher"
+
 [games.mindustry]
 upstream = "https://github.com/Anuken/Mindustry"
 fork = "https://github.com/thomasmso/Mindustry"

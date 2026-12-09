@@ -16,6 +16,9 @@ An eval suite is a thread too:
 3. `harbor run` on it as a job named like the run, into `HARBOR_JOBS_DIR` (output to
    `harbor.log`); the panel reads the job's files as they are written.
 
+Running a finished case run's app is one more thread: `python -m tests.real_world run-app`
+(output to `app/app.log`), which builds the case and runs it on the Android emulator.
+
 The case commands live in `tests/`, so the panel runs from the repository root.
 """
 
@@ -37,6 +40,7 @@ import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from agents.models import get_default_model
 from pydantic import ValidationError
@@ -44,11 +48,15 @@ from pydantic import ValidationError
 from adtech_agents.config import Config
 from adtech_agents.panel.preflight import docker_problem, harbor_problem, openai_key_problem
 from adtech_agents.panel.runs import (
+    AppRecord,
     RunRecord,
     RunSettings,
     SuiteRecord,
     SuiteSettings,
+    app_folder,
+    load_run,
     run_folder,
+    save_app,
     save_run,
     save_suite,
 )
@@ -62,6 +70,14 @@ MAX_ERROR_CHARS = 500
 class RunFailed(Exception):
     pass
 
+
+APP_SUFFIX = "/app"
+"""
+A run's app is tracked (and stopped) under the run id plus this.
+"""
+# `run-app`'s exit statuses (tests/real_world/run_app.py)
+APP_SHOWN, APP_NOT_SHOWN = 0, 3
+_PENDING: Any = object()
 
 HARBOR_AGENTS = {
     "real-world": "tests.harbor_eval.agent:CorvintAgent",
@@ -128,10 +144,66 @@ class Launcher:
         threading.Thread(target=self._execute_suite, args=(record,), daemon=True).start()
         return record
 
+    def start_app(self, run_id: str) -> AppRecord:
+        """
+        Run a finished case run's app on the Android emulator; one at a time, as there is one
+        emulator. The caller checks that the case can run there.
+        """
+        record = load_run(self.runs_dir, run_id)
+        if record is None or record.settings.case_id is None:
+            raise RunFailed("Only a run on a case has an app to run.")
+        if record.status == "running":
+            raise RunFailed("The run is still going.")
+        with self._lock:
+            if any(key.endswith(APP_SUFFIX) for key in self._processes):
+                raise RunFailed("An app is already running on the emulator.")
+            folder = app_folder(self.runs_dir, run_id)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "app.log").unlink(missing_ok=True)
+            (folder / "screen.png").unlink(missing_ok=True)
+            app = AppRecord(started_at=datetime.now(UTC))
+            save_app(self.runs_dir, run_id, app)
+            # Reserved until the thread starts the command
+            self._processes[run_id + APP_SUFFIX] = _PENDING
+        threading.Thread(
+            target=self._execute_app, args=(run_id, record.settings.case_id, app), daemon=True
+        ).start()
+        return app
+
+    def _execute_app(self, run_id: str, case_id: str, app: AppRecord) -> None:
+        key = run_id + APP_SUFFIX
+        folder = app_folder(self.runs_dir, run_id)
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [".", env.get("PYTHONPATH")]))
+        command = self._command("tests.real_world", "run-app", case_id, "--out", str(folder))
+        try:
+            code = self._tracked(
+                key, command, folder / "app.log", env, self.config.PANEL_APP_TIMEOUT_SECONDS
+            )
+            if key in self._stopping:
+                app.status = "stopped"
+            elif code == APP_SHOWN:
+                app.status = "shown"
+            elif code == APP_NOT_SHOWN:
+                app.status = "not_shown"
+            else:
+                app.status = "error"
+                app.error = _last_error(folder / "app.log") or f"run-app exited with {code}"
+        except (RunFailed, OSError, subprocess.SubprocessError) as exc:
+            app.status = "stopped" if key in self._stopping else "error"
+            app.error = str(exc)[:MAX_ERROR_CHARS]
+        finally:
+            with self._lock:
+                self._processes.pop(key, None)
+                self._stopping.discard(key)
+            app.finished_at = datetime.now(UTC)
+            save_app(self.runs_dir, run_id, app)
+            logging.info(f"App of run {run_id}: {app.status}")
+
     def stop(self, run_id: str) -> bool:
         with self._lock:
             process = self._processes.get(run_id)
-            if process is None:
+            if process is None or process is _PENDING:
                 return False
             self._stopping.add(run_id)
         _kill(process)

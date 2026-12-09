@@ -17,15 +17,17 @@ from pydantic import ValidationError
 
 from adtech_agents.agents.admon_agent import build_admon_agent
 from adtech_agents.config import Config
-from adtech_agents.panel.launcher import Launcher
+from adtech_agents.panel.launcher import APP_SUFFIX, Launcher, RunFailed
 from adtech_agents.panel.preflight import Check, run_checks, suite_checks
 from adtech_agents.panel.runs import (
+    AppRecord,
     RunRecord,
     RunSettings,
     SuiteRecord,
     SuiteSettings,
     job_detail,
     list_runs,
+    load_app,
     load_run,
     load_suite,
     mark_interrupted,
@@ -247,6 +249,18 @@ FAKE_PYTHON = textwrap.dedent(
         open(arg("--out"), "w").write("{}")
     elif module == "tests.real_world" and command == "score":
         print(json.dumps({"case_id": args[0], "tp": 1, "fp": 0, "fn": 0}))
+    elif module == "tests.real_world" and command == "list":
+        print(json.dumps([
+            {"case_id": "spd_android_max_clean", "scored": True, "runnable": True},
+            {"case_id": "mindustry_ios_max_clean", "scored": True, "runnable": False},
+        ]))
+    elif module == "tests.real_world" and command == "run-app":
+        print("== Building", flush=True)
+        if os.environ.get("FAKE_AUDIT") == "hang":
+            time.sleep(60)
+        open(os.path.join(arg("--out"), "screen.png"), "wb").write(b"PNG")
+        print("== Waiting for the interstitial")
+        sys.exit(3 if os.environ.get("FAKE_AUDIT") == "no-ad" else 0)
     elif module == "tests.harbor_eval" and command == "check":
         cases = [a for i, a in enumerate(args) if i and args[i - 1] == "--case"] or ["c1", "c2"]
         drift = os.environ.get("FAKE_AUDIT") == "drift"
@@ -553,3 +567,85 @@ def test_launcher_stops_a_suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 def test_suite_settings_refuse(fields: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         SuiteSettings.model_validate(fields)
+
+
+def _finished_run(launcher: Launcher, run_id: str = "r1", **settings: object) -> None:
+    (launcher.runs_dir / run_id).mkdir()
+    fields = {"case_id": "spd_android_max_clean", **settings}
+    record = RunRecord(
+        id=run_id,
+        settings=RunSettings.model_validate(fields),
+        status="finished",
+        started_at=datetime.now(UTC),
+    )
+    save_run(launcher.runs_dir, record)
+
+
+def _wait_for_app(launcher: Launcher, run_id: str) -> AppRecord:
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        app = load_app(launcher.runs_dir, run_id)
+        if app is not None and app.finished_at is not None:
+            return app
+        time.sleep(0.1)
+    raise AssertionError("the app run did not finish")
+
+
+@pytest.mark.parametrize(("mode", "status"), [("ok", "shown"), ("no-ad", "not_shown")])
+def test_launcher_runs_a_case_s_app(
+    mode: str, status: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = _launcher(tmp_path, monkeypatch, mode)
+    _finished_run(launcher)
+    launcher.start_app("r1")
+    app = _wait_for_app(launcher, "r1")
+    assert (app.status, app.error) == (status, None)
+    folder = launcher.runs_dir / "r1" / "app"
+    assert (folder / "screen.png").read_bytes() == b"PNG"
+    assert (folder / "app.log").read_text().startswith("== Building\n")
+
+
+def test_launcher_runs_one_app_at_a_time_and_stops_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = _launcher(tmp_path, monkeypatch, "hang")
+    _finished_run(launcher, "r1")
+    _finished_run(launcher, "r2")
+    _finished_run(launcher, "r3", case_id=None, repo=str(tmp_path))
+    launcher.start_app("r1")
+    with pytest.raises(RunFailed, match="already running"):
+        launcher.start_app("r2")
+    with pytest.raises(RunFailed, match="Only a run on a case"):
+        launcher.start_app("r3")
+    log = launcher.runs_dir / "r1" / "app" / "app.log"
+    deadline = time.monotonic() + 20
+    while not (log.is_file() and log.read_text()):
+        assert time.monotonic() < deadline, "run-app never started"
+        time.sleep(0.1)
+    assert launcher.stop("r1" + APP_SUFFIX)
+    assert _wait_for_app(launcher, "r1").status == "stopped"
+
+
+def test_the_app_endpoints(panel: PanelServer, tmp_path: Path) -> None:
+    fake = tmp_path / "fake_python.py"
+    fake.write_text(FAKE_PYTHON)
+    panel.launcher.python = [sys.executable, str(fake)]
+    _finished_run(panel.launcher, "r1")
+    _finished_run(panel.launcher, "r2", case_id="mindustry_ios_max_clean")
+    headers = {"Content-Type": "application/json", "X-Corvint-Panel": "1"}
+
+    status, body = _request(panel, "GET", "/api/runs/r2/app")
+    assert status == 200
+    assert json.loads(body)["problem"].endswith("cannot run on the Android emulator.")
+    assert _request(panel, "POST", "/api/runs/r2/app", {}, headers)[0] == 409
+    before = json.loads(_request(panel, "GET", "/api/runs/r1/app")[1])
+    assert (before["problem"], before["record"], before["screen"]) == (None, None, False)
+
+    assert _request(panel, "POST", "/api/runs/r1/app", {}, headers)[0] == 201
+    _wait_for_app(panel.launcher, "r1")
+    after = json.loads(_request(panel, "GET", "/api/runs/r1/app")[1])
+    assert after["record"]["status"] == "shown"
+    assert after["step"] == "Waiting for the interstitial"
+    assert after["screen"] is True
+    assert _request(panel, "GET", "/api/runs/r1/app/screen.png") == (200, b"PNG")
+    assert _request(panel, "GET", "/api/runs/r2/app/screen.png")[0] == 404

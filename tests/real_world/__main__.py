@@ -6,11 +6,13 @@ Inspect real-world cases:
     uv run python -m tests.real_world verify
     uv run python -m tests.real_world max-account [--case <case_id>] --out <file>
     uv run python -m tests.real_world score <case_id> --report <adtech audit output> [--board]
+    uv run python -m tests.real_world run-app <case_id> --out <dir> [--timeout <s>] [--avd <name>]
 
 A checked-out case is a git worktree of the pinned commit, so `git -C <dir> diff` shows every
 change the case made. Delete the directory when done. `verify` checks out every case and compares
 its tree hash with the recorded one. A case's MAX account (`max-account --case`) is the one its
-board run serves, and `score --board` also expects what that account shows.
+board run serves, and `score --board` also expects what that account shows. `run-app` builds a
+case and runs it on the Android emulator until its interstitial shows (see run_app.py).
 """
 
 from __future__ import annotations
@@ -26,10 +28,12 @@ from tests.real_world.cases import CASES, find_case
 from tests.real_world.gh_game_source_utils import (
     CACHE_DIR,
     NO_CHANGES,
+    CheckoutError,
     checkout_case,
     tree_hash,
 )
 from tests.real_world.max_account import max_account
+from tests.real_world.run_app import FAILED, NOT_SHOWN, SHOWN, AppRunError, run_app, runnable
 
 
 def main() -> int:
@@ -54,6 +58,13 @@ def main() -> int:
     score.add_argument(
         "--board", action="store_true", help="The audit had the message board: expect its findings."
     )
+    run = commands.add_parser(
+        "run-app", help="Build a case and run it on the Android emulator until its ad shows."
+    )
+    run.add_argument("case_id")
+    run.add_argument("--out", type=Path, required=True, help="For screen.png and emulator.log.")
+    run.add_argument("--timeout", type=float, default=180.0, help="Seconds to wait for the ad.")
+    run.add_argument("--avd", help="The virtual device (default CORVINT_AVD or the first).")
     args = parser.parse_args()
 
     match args.command:
@@ -64,6 +75,7 @@ def main() -> int:
                     "description": case.description,
                     "scored": case.expected_findings is not None,
                     "board_only": case.board_only,
+                    "runnable": runnable(case),
                 }
                 for case in CASES
             ]
@@ -101,6 +113,13 @@ def main() -> int:
                 return 1
             report = AuditReport.model_validate_json(args.report.read_text())
             print(score_case(report.findings, case.scored(args.board)).model_dump_json())
+        case "run-app":
+            try:
+                shown = run_app(find_case(args.case_id), args.out, args.timeout, args.avd)
+            except (AppRunError, CheckoutError, OSError) as exc:
+                print(f"Error: {exc}", flush=True)
+                return FAILED
+            return SHOWN if shown else NOT_SHOWN
     return 0
 
 
