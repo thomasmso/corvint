@@ -35,3 +35,19 @@ engine = "libGDX"
 platforms = ["android"]
 # Builds as max_app.android_package when `applovinPackageName` is set
 build = "./gradlew :android:assembleDebug"
+
+[games.mindustry]
+upstream = "https://github.com/Anuken/Mindustry"
+fork = "https://github.com/thomasmso/Mindustry"
+submodule = "games/mindustry"
+# v160.8 is the fork's base; the first commit on top (branch ios-build) only fixes the RoboVM
+# build for Xcode 27 and the Apple Silicon simulator, before any MAX code
+base_commit = "19a0f40d44514f4802a8b79770456e7e32e34da0"  # v160.8
+integration_branch = "max-integration"
+integration_commit = "01567ecba061e9391e96feefda68682536d31dbe"
+engine = "Arc (libGDX-like), RoboVM"
+# Its Android module has no MAX: only the RoboVM iOS app is integrated
+platforms = ["ios"]
+# Needs Anuken/Arc cloned next to the game at gradle.properties' archash. Builds as
+# max_app.ios_bundle_id when `applovinIosBundleId` is set; the first build takes about 15 minutes
+build = "./gradlew :ios:launchIPhoneSimulator -Probovm.device.name='iPhone 16 Pro'"

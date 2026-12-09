@@ -1,3 +1,6 @@
 [submodule "games/shattered-pixel-dungeon"]
 	path = games/shattered-pixel-dungeon
 	url = https://github.com/thomasmso/shattered-pixel-dungeon
+[submodule "games/mindustry"]
+	path = games/mindustry
+	url = https://github.com/thomasmso/Mindustry
