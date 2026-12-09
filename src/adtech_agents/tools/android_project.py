@@ -59,6 +59,7 @@ _BUILD_CONFIG_RE = re.compile(
 # '"literal"', "\"literal\"", "true", '42'
 _LITERAL_VALUE_RE = re.compile(r"""^(?:'[^'$]*'|"[^"$]*")\s*\)?\s*$""")
 _RANGE_RE = re.compile(r"^([\[(])\s*([\d.]*)\s*,\s*([\d.]*)\s*([\])])$")
+_TOKEN_RE = re.compile(r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|//[^\n]*|/\*.*?\*/""", re.S)
 
 
 def is_android_project(files: list[str]) -> bool:
@@ -277,10 +278,13 @@ def _parse_manifest(root: Path, file: str) -> AndroidManifest | None:
 
 def strip_comments(text: str) -> str:
     """
-    Gradle source with `//` and `/* */` comments blanked, keeping line numbers.
+    Gradle source with `//` and `/* */` comments blanked, keeping line numbers. Strings are kept,
+    so `"https://..."` and `"**/*.framework"` are not taken for comments.
     """
-    text = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
-    return re.sub(r"""(?m)^((?:[^'"\n/]|'[^'\n]*'|"[^"\n]*"|/(?!/))*)//.*$""", r"\1", text)
+    return _TOKEN_RE.sub(
+        lambda m: m.group(0) if m.group(0)[0] in "'\"" else re.sub(r"[^\n]", " ", m.group(0)),
+        text,
+    )
 
 
 def _next_line(lines: list[str], number: int) -> str:

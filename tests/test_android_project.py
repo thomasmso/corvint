@@ -7,7 +7,7 @@ import pytest
 from adtech_agents.config import Config
 from adtech_agents.reference_data import load_reference_data
 from adtech_agents.schemas import AndroidProjectInfo, IosProjectInfo
-from adtech_agents.tools.android_project import SDK_ARTIFACT, allows_version
+from adtech_agents.tools.android_project import SDK_ARTIFACT, allows_version, strip_comments
 from adtech_agents.tools.inspect_app_project import UnsupportedProjectError, inspect_app_project
 from tests.conftest import FIXTURES, REFERENCE_DATA, MakeRepo
 from tests.real_world.cases import find_case
@@ -208,6 +208,20 @@ def test_cross_platform_frameworks_are_unsupported(
     root = make_repo(_app("dependencies {}\n", **files))
     with pytest.raises(UnsupportedProjectError, match=framework):
         inspect_app_project(root, Config(), SNAPSHOT)
+
+
+def test_strip_comments_keeps_strings() -> None:
+    source = (
+        'include "*.xcframework/**"  // copied\n'
+        "/* a\n   block */ def url = 'https://example.com/a.zip'\n"
+        'include "**/*.xcframework/**"\n'
+    )
+    assert strip_comments(source).splitlines() == [
+        'include "*.xcframework/**"' + " " * 11,
+        "    ",
+        " " * 12 + "def url = 'https://example.com/a.zip'",
+        'include "**/*.xcframework/**"',
+    ]
 
 
 def test_ios_fixture_is_not_android() -> None:
