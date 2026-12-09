@@ -4,7 +4,7 @@ import { Callout, Loading, Stat, StatusPill } from "../components";
 import { duration, money, seconds } from "../format";
 
 const MAX_LOG_LINES = 400;
-const NAMES: Record<Member, string> = { auditor: "Auditor", admon: "AdMon", user: "You" };
+const NAMES: Record<Member, string> = { auditor: "Auditor Agent", admon: "AdMon Agent", user: "You" };
 
 type Block =
   | { type: "work"; sender: Member; notes: BoardMessage[] }
@@ -144,7 +144,7 @@ export default function RunView({ runId }: { runId: string }) {
               <div className="card-header">
                 <span className="strong">Agent conversation</span>
                 <span className="muted">
-                  {said.length} message{said.length === 1 ? "" : "s"} between the auditor and AdMon
+                  {said.length} message{said.length === 1 ? "" : "s"} between the Auditor Agent and AdMon Agent
                 </span>
               </div>
               <div className="card-body thread">
@@ -504,7 +504,7 @@ function waitsLabel(notes: BoardMessage[]): string {
 function Timeline({ messages, start, end }: { messages: BoardMessage[]; start: string; end: string }) {
   const total = Math.max(5, seconds(start, end));
   const width = 720;
-  const left = 64;
+  const left = 92;
   const x = (iso: string) => left + (Math.max(0, seconds(start, iso)) / total) * (width - left - 10);
   const lanes: Record<Member, number> = { auditor: 18, admon: 50, user: 82 };
   const asked = messages.filter((m) => m.kind === "question" || m.kind === "claim");
@@ -595,11 +595,11 @@ function Settings({ record }: { record: RunRecord }) {
         Settings
       </div>
       <div>
-        Auditor: {s.auditor}, {s.auditor_model ?? "default model"}
+        Auditor Agent: {s.auditor}, {s.auditor_model ?? "default model"}
       </div>
       {s.board ? (
         <>
-          <div>AdMon: {s.admon_model ?? "default model"}</div>
+          <div>AdMon Agent: {s.admon_model ?? "default model"}</div>
           <div>MAX API: mock, {s.latency_ms / 1000} s per request, key made for this run</div>
         </>
       ) : (
@@ -625,7 +625,7 @@ function Log({ lines }: { lines: string[] }) {
       <div className="row">
         <button className="work-toggle" onClick={() => setOpen(!open)}>
           <span>{open ? "▾" : "▸"}</span>
-          <span>Auditor log · {shown.length} lines</span>
+          <span>Auditor Agent log · {shown.length} lines</span>
         </button>
         <span className="spacer" />
         {open && (

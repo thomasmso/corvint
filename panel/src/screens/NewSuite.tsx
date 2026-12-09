@@ -9,7 +9,7 @@ const SUITES: Record<SuiteName, string> = {
   "real-world": "Open-source games pinned to a commit, each with one defect or none",
   board: "The real-world games audited with the message board, against a mock MAX account",
   fixtures: "Generated iOS test apps",
-  admon: "Questions and claims about the MAX account, answered by AdMon",
+  admon: "Questions and claims about the MAX account, answered by AdMon Agent",
 };
 
 export default function NewSuite() {
@@ -93,7 +93,7 @@ export default function NewSuite() {
         </label>
         <div className="row">
           <label className="check">
-            <input type="radio" checked={!oracle} onChange={() => setOracle(false)} /> {admon ? "AdMon" : "Corvint"}
+            <input type="radio" checked={!oracle} onChange={() => setOracle(false)} /> {admon ? "AdMon Agent" : "Corvint"}
           </label>
           <label className="check">
             <input type="radio" checked={oracle} onChange={() => setOracle(true)} /> Oracle (the expected answers, no
@@ -103,7 +103,7 @@ export default function NewSuite() {
         {!oracle && (
           <div className="grid-2">
             <label className="field">
-              {admon ? "AdMon model" : "Auditor model"}
+              {admon ? "AdMon Agent model" : "Auditor Agent model"}
               <select value={model} onChange={(e) => setModel(e.target.value)}>
                 <option value={DEFAULT}>Default ({fallback})</option>
                 {options.models
