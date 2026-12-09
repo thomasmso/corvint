@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from adtech_agents.scoring import ExpectedFinding
+from adtech_agents.scoring import ExpectedFinding, ScoredCase
 from tests.changes import Change, apply_change
 
 # One bare repository per game, holding only the pinned commits; outside this repository
@@ -109,6 +109,26 @@ def load_max_app(path: Path = GAMES_FILE) -> MaxApp:
 
 
 @dataclass(frozen=True)
+class AccountChanges:
+    """
+    How a case's MAX account differs from `max_account()`'s.
+    """
+
+    disabled_networks: tuple[str, ...] = ()
+    """
+    Integration Manager names, e.g. `UNITY_NETWORK`.
+    """
+    enabled_networks: tuple[str, ...] = ()
+    """
+    Networks the account enables besides the integrated ones (names from `max_account.NETWORKS`).
+    """
+    disabled_ad_units: tuple[str, ...] = ()
+
+
+NO_CHANGES = AccountChanges()
+
+
+@dataclass(frozen=True)
 class Case:
     case_id: str
     upstream: Upstream
@@ -126,6 +146,30 @@ class Case:
     """
     `tree_hash()` of the checked-out case, so an accidental change to the case is caught.
     """
+    account: AccountChanges = NO_CHANGES
+    board_findings: list[ExpectedFinding] = field(default_factory=list)
+    """
+    Expected besides `expected_findings` when the auditor can ask about the MAX account (the
+    board suite, and runs with the board).
+    """
+    board_acceptable: list[ExpectedFinding] = field(default_factory=list)
+    board_only: bool = False
+    """
+    Only in the board suite: what is wrong shows only against the MAX account.
+    """
+
+    def scored(self, board: bool) -> ScoredCase:
+        """
+        The case as the grader scores it, with or without the MAX account.
+        """
+        expected = list(self.expected_findings or [])
+        acceptable = list(self.acceptable_findings)
+        if board:
+            expected += self.board_findings
+            acceptable += self.board_acceptable
+        return ScoredCase(
+            case_id=self.case_id, expected_findings=expected, acceptable_findings=acceptable
+        )
 
 
 class CheckoutError(Exception):

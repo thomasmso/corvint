@@ -7,6 +7,7 @@ import { AUDITOR_HINTS, ConfirmButton, DEFAULT, NewTabs, useChecks } from "./New
 
 const SUITES: Record<SuiteName, string> = {
   "real-world": "Open-source games pinned to a commit, each with one defect or none",
+  board: "The real-world games audited with the message board, against a mock MAX account",
   fixtures: "Generated iOS test apps",
   admon: "Questions and claims about the MAX account, answered by AdMon",
 };

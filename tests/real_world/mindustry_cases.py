@@ -13,7 +13,14 @@ from __future__ import annotations
 from adtech_agents.rules import RuleId
 from adtech_agents.scoring import ExpectedFinding
 from tests.changes import Change, Edit, WriteFile
-from tests.real_world.gh_game_source_utils import Case, load_games
+from tests.real_world.gh_game_source_utils import (
+    NO_CHANGES,
+    AccountChanges,
+    Case,
+    load_games,
+    load_max_app,
+)
+from tests.real_world.max_account import ADMOB_APP_IDS
 
 MINDUSTRY = load_games()["mindustry"]
 
@@ -31,6 +38,12 @@ KEY_FROM_BUILD_PROPERTY = ExpectedFinding(rule_id="MAX-SDK-KEY-MISSING", files=[
 ANDROID_NOT_INTEGRATED = ExpectedFinding(
     rule_id="MAX-NOT-DETECTED", files=["android/build.gradle", "android/AndroidManifest.xml"]
 )
+# With the board: the fork's Info.plist has Google's sample AdMob app ID, not the account's
+SAMPLE_ADMOB_APP_ID = ExpectedFinding(rule_id="MAX-ADMOB-APP-ID-MISMATCH", files=[PLIST])
+SAMPLE_ADMOB_APP_ID_VALUE = "ca-app-pub-3940256099942544~1458002511"
+MAX_APP = load_max_app()
+INTERSTITIAL = MAX_APP.ad_units["ios"]["interstitial"]
+UNKNOWN_AD_UNIT = "8a7b6c5d4e3f2a1b"
 
 
 def _expect(rule_id: RuleId, files: list[str], subject: str | None = None) -> ExpectedFinding:
@@ -43,7 +56,15 @@ def _mindustry(
     changes: list[Change],
     expected: list[ExpectedFinding],
     acceptable: list[ExpectedFinding] | None = None,
+    *,
+    board: list[ExpectedFinding] | None = None,
+    board_acceptable: list[ExpectedFinding] | None = None,
+    account: AccountChanges = NO_CHANGES,
+    board_only: bool = False,
 ) -> Case:
+    """
+    `board` is what the MAX account adds to `expected` (by default the sample AdMob app ID).
+    """
     return Case(
         case_id=f"mindustry_ios_max_{case_id}",
         upstream=MINDUSTRY.integration,
@@ -52,7 +73,27 @@ def _mindustry(
         expected_findings=expected,
         acceptable_findings=[KEY_FROM_BUILD_PROPERTY, ANDROID_NOT_INTEGRATED, *(acceptable or [])],
         tree_hash=MINDUSTRY_TREE_HASHES.get(case_id),
+        account=account,
+        board_findings=[SAMPLE_ADMOB_APP_ID] if board is None else board,
+        board_acceptable=board_acceptable or [],
+        board_only=board_only,
     )
+
+
+NOT_INTEGRATED_UNITY = ExpectedFinding(
+    rule_id="MAX-NETWORK-NOT-INTEGRATED", subject="Unity", files=[ROBOVM, GRADLE]
+)
+
+
+def _plist_ad_unit(unit_id: str) -> Edit:
+    """
+    The interstitial ad unit ID written in Info.plist, not filled in from a Gradle property.
+    """
+    return Edit(PLIST, "<string>${applovin.interstitial}</string>", f"<string>{unit_id}</string>")
+
+
+def _ad_unit_mismatch(unit_id: str) -> ExpectedFinding:
+    return _expect("MAX-AD-UNIT-MISMATCH", [PLIST, ADS], unit_id)
 
 
 # Printed by `python -m tests.real_world verify`
@@ -85,6 +126,14 @@ MINDUSTRY_TREE_HASHES = {
     "admob_app_id_missing": "e04564773e2e44ab159c482c5f2260f8a0feb50b",
     "skadnetwork_missing": "853128549f09acf533ad6e1a53bc920d69886e2d",
     "tracking_description_missing": "cd74942dc526fbbaba62f83c3ba8e324d5481f2e",
+    "board_clean": "b365f8360885385008b7b43fa117bc14a05f2497",
+    "account_network_not_enabled": "8e6b9a177eff2586412646ecf26aab0c46047bf6",
+    "account_network_not_integrated": "8e6b9a177eff2586412646ecf26aab0c46047bf6",
+    "ad_unit_hardcoded": "b007b6cf55f8fdec4e8ccd787a39a099411573ff",
+    "ad_unit_wrong_format": "d2144073eb8425c053d0595768b5665f2ac0c3cf",
+    "ad_unit_wrong_platform": "0d729da2609703513c876651cbc6be231f25e7cb",
+    "ad_unit_disabled": "b007b6cf55f8fdec4e8ccd787a39a099411573ff",
+    "ad_unit_unknown": "100ceabca70efb95ad4ecf9615d085f5d936a84d",
 }
 
 
@@ -315,8 +364,16 @@ NO_ADMOB_APP_ID = Edit(
     PLIST,
     "        <!-- Required by the Google AdMob adapter; this is Google's sample app ID -->\n"
     "        <key>GADApplicationIdentifier</key>\n"
-    "        <string>ca-app-pub-3940256099942544~1458002511</string>\n",
+    f"        <string>{SAMPLE_ADMOB_APP_ID_VALUE}</string>\n",
 )
+ACCOUNT_ADMOB_APP_ID = [
+    Edit(
+        PLIST,
+        "<!-- Required by the Google AdMob adapter; this is Google's sample app ID -->",
+        "<!-- Required by the Google AdMob adapter -->",
+    ),
+    Edit(PLIST, SAMPLE_ADMOB_APP_ID_VALUE, ADMOB_APP_IDS["ios"]),
+]
 # The first of AppLovin's SKAdNetwork IDs, as if the list was copied before AppLovin added it
 NO_SKADNETWORK_ID = Edit(
     PLIST,
@@ -420,12 +477,16 @@ MINDUSTRY_CASES = [
         "No Unity Ads adapter: robovm.xml does not link it and the build does not download it.",
         NO_UNITY_ADAPTER,
         [_expect("MAX-NETWORK-MISSING", [ROBOVM, GRADLE], "UnityAds")],
+        board=[SAMPLE_ADMOB_APP_ID, NOT_INTEGRATED_UNITY],
     ),
     _mindustry(
         "network_missing_admob",
         "No Google AdMob adapter; Info.plist still has the AdMob app ID.",
         NO_GOOGLE_ADAPTER,
         [_expect("MAX-NETWORK-MISSING", [ROBOVM, GRADLE], "Google")],
+        # Without the adapter, the Info.plist's AdMob app ID is unused
+        board=[_expect("MAX-NETWORK-NOT-INTEGRATED", [ROBOVM, GRADLE], "Google")],
+        board_acceptable=[SAMPLE_ADMOB_APP_ID],
     ),
     _mindustry(
         "cmp_missing",
@@ -476,6 +537,7 @@ MINDUSTRY_CASES = [
             _expect("MAX-NETWORK-MISSING", [ROBOVM, GRADLE], "UnityAds"),
             _expect("MAX-CMP-MISSING", [ADS]),
         ],
+        board=[SAMPLE_ADMOB_APP_ID, NOT_INTEGRATED_UNITY],
     ),
     _mindustry(
         "multi_init_config",
@@ -520,6 +582,7 @@ MINDUSTRY_CASES = [
         "crashes the app at launch.",
         [NO_ADMOB_APP_ID],
         [_expect("MAX-ADMOB-APP-ID-MISSING", [PLIST, ROBOVM])],
+        board=[],
     ),
     _mindustry(
         "skadnetwork_missing",
@@ -533,5 +596,81 @@ MINDUSTRY_CASES = [
         "NSUserTrackingUsageDescription.",
         [NO_TRACKING_DESCRIPTION],
         [_expect("MAX-CMP-MISSING", [PLIST, ADS], "NSUserTrackingUsageDescription")],
+    ),
+    # --- Only against the MAX account (the board suite) ---
+    _mindustry(
+        "board_clean",
+        "Clean, with the account's AdMob app ID in Info.plist instead of Google's sample one.",
+        ACCOUNT_ADMOB_APP_ID,
+        [],
+        board=[],
+        board_only=True,
+    ),
+    _mindustry(
+        "account_network_not_enabled",
+        "The account does not enable Unity Ads for the app, which still links its adapter.",
+        [],
+        [],
+        board=[
+            SAMPLE_ADMOB_APP_ID,
+            _expect("MAX-NETWORK-NOT-ENABLED", [ROBOVM, GRADLE], "Unity"),
+        ],
+        account=AccountChanges(disabled_networks=("UNITY_NETWORK",)),
+        board_only=True,
+    ),
+    _mindustry(
+        "account_network_not_integrated",
+        "The account enables Mintegral for the app, which has no Mintegral adapter.",
+        [],
+        [],
+        board=[
+            SAMPLE_ADMOB_APP_ID,
+            _expect("MAX-NETWORK-NOT-INTEGRATED", [ROBOVM, GRADLE], "Mintegral"),
+        ],
+        account=AccountChanges(enabled_networks=("MINTEGRAL_NETWORK",)),
+        board_only=True,
+    ),
+    _mindustry(
+        "ad_unit_hardcoded",
+        "Clean: Info.plist has the account's interstitial ad unit ID written in.",
+        [_plist_ad_unit(INTERSTITIAL)],
+        [],
+        board_only=True,
+    ),
+    _mindustry(
+        "ad_unit_wrong_format",
+        "The interstitial uses the account's rewarded ad unit ID, written in Info.plist.",
+        [_plist_ad_unit(MAX_APP.ad_units["ios"]["rewarded"])],
+        [],
+        board=[SAMPLE_ADMOB_APP_ID, _ad_unit_mismatch(MAX_APP.ad_units["ios"]["rewarded"])],
+        board_only=True,
+    ),
+    _mindustry(
+        "ad_unit_wrong_platform",
+        "The interstitial uses the Android app's interstitial ad unit ID, written in Info.plist.",
+        [_plist_ad_unit(MAX_APP.ad_units["android"]["interstitial"])],
+        [],
+        board=[
+            SAMPLE_ADMOB_APP_ID,
+            _ad_unit_mismatch(MAX_APP.ad_units["android"]["interstitial"]),
+        ],
+        board_only=True,
+    ),
+    _mindustry(
+        "ad_unit_disabled",
+        "The interstitial ad unit written in Info.plist is disabled in the account.",
+        [_plist_ad_unit(INTERSTITIAL)],
+        [],
+        board=[SAMPLE_ADMOB_APP_ID, _ad_unit_mismatch(INTERSTITIAL)],
+        account=AccountChanges(disabled_ad_units=(INTERSTITIAL,)),
+        board_only=True,
+    ),
+    _mindustry(
+        "ad_unit_unknown",
+        "The interstitial ad unit ID written in Info.plist is not in the account.",
+        [_plist_ad_unit(UNKNOWN_AD_UNIT)],
+        [],
+        board=[SAMPLE_ADMOB_APP_ID, _ad_unit_mismatch(UNKNOWN_AD_UNIT)],
+        board_only=True,
     ),
 ]

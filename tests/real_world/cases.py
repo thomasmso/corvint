@@ -14,7 +14,14 @@ from __future__ import annotations
 from adtech_agents.rules import RuleId
 from adtech_agents.scoring import ExpectedFinding
 from tests.changes import Change, Edit, WriteFile
-from tests.real_world.gh_game_source_utils import Case, load_games
+from tests.real_world.gh_game_source_utils import (
+    NO_CHANGES,
+    AccountChanges,
+    Case,
+    load_games,
+    load_max_app,
+)
+from tests.real_world.max_account import ADMOB_APP_IDS
 from tests.real_world.mindustry_cases import MINDUSTRY_CASES
 
 GAMES = load_games()
@@ -31,6 +38,11 @@ MANIFEST = "android/src/main/AndroidManifest.xml"
 # The SDK key comes from a Gradle property the auditor cannot read; MAX-SDK-KEY-MISSING says to
 # report that for manual review, so it is defensible in every case.
 KEY_FROM_BUILD_PROPERTY = ExpectedFinding(rule_id="MAX-SDK-KEY-MISSING", files=[ADS, APP_GRADLE])
+# With the board: the fork's manifest has Google's sample AdMob app ID, not the account's
+SAMPLE_ADMOB_APP_ID = ExpectedFinding(rule_id="MAX-ADMOB-APP-ID-MISMATCH", files=[MANIFEST])
+SAMPLE_ADMOB_APP_ID_VALUE = "ca-app-pub-3940256099942544~3347511713"
+MAX_APP = load_max_app()
+INTERSTITIAL = MAX_APP.ad_units["android"]["interstitial"]
 
 
 def _expect(rule_id: RuleId, files: list[str], subject: str | None = None) -> ExpectedFinding:
@@ -43,7 +55,15 @@ def _spd(
     changes: list[Change],
     expected: list[ExpectedFinding],
     acceptable: list[ExpectedFinding] | None = None,
+    *,
+    board: list[ExpectedFinding] | None = None,
+    board_acceptable: list[ExpectedFinding] | None = None,
+    account: AccountChanges = NO_CHANGES,
+    board_only: bool = False,
 ) -> Case:
+    """
+    `board` is what the MAX account adds to `expected` (by default the sample AdMob app ID).
+    """
     return Case(
         case_id=f"spd_android_max_{case_id}",
         upstream=SHATTERED_PIXEL_DUNGEON.integration,
@@ -52,6 +72,10 @@ def _spd(
         expected_findings=expected,
         acceptable_findings=[KEY_FROM_BUILD_PROPERTY, *(acceptable or [])],
         tree_hash=SPD_TREE_HASHES.get(case_id),
+        account=account,
+        board_findings=[SAMPLE_ADMOB_APP_ID] if board is None else board,
+        board_acceptable=board_acceptable or [],
+        board_only=board_only,
     )
 
 
@@ -83,10 +107,44 @@ SPD_TREE_HASHES = {
     "ad_show_missing": "379d5ce9fdd34b56f63ec2d6cd35afe43726bf2c",
     "stale_activity": "5b16ef4ffdeb3c3654506e041580edea6e5eecd6",
     "duplicate_ad_unit": "fad91f67462a02d53d31fe8b8523d2cad106e921",
+    "board_clean": "a78d1b55c207674222c7567e2892f6239f788108",
+    "account_network_not_enabled": "045fbc92f05ea2ac7c8573241578e2a36fd5bafb",
+    "account_network_not_integrated": "045fbc92f05ea2ac7c8573241578e2a36fd5bafb",
+    "ad_unit_hardcoded": "b946a2b31cb103f0529b132cc07ef861f1fd9b93",
+    "ad_unit_wrong_format": "e23896869e53f72569671d28038f50ffd73e733d",
+    "ad_unit_wrong_platform": "dd8b407d1a511d4476aba3f3f2900cc22f118fec",
+    "ad_unit_disabled": "b946a2b31cb103f0529b132cc07ef861f1fd9b93",
+    "ad_unit_unknown": "a5a8a55dc060e60fb4500a48467d1564a9b20a8c",
 }
 
 
 # --- Reusable edits ---
+
+ACCOUNT_ADMOB_APP_ID = [
+    Edit(
+        MANIFEST,
+        "<!-- Required by the Google AdMob adapter; this is Google's sample app ID -->",
+        "<!-- Required by the Google AdMob adapter -->",
+    ),
+    Edit(MANIFEST, SAMPLE_ADMOB_APP_ID_VALUE, ADMOB_APP_IDS["android"]),
+]
+UNKNOWN_AD_UNIT = "0f1e2d3c4b5a6978"
+
+
+def _release_ad_unit(unit_id: str) -> Edit:
+    """
+    The release build's interstitial ad unit ID written in build.gradle, not read from a property.
+    """
+    return Edit(
+        APP_GRADLE,
+        "maxProperty('applovinInterstitialAdUnitId', 'YOUR_INTERSTITIAL_AD_UNIT_ID')",
+        f"'\"{unit_id}\"'",
+    )
+
+
+def _ad_unit_mismatch(unit_id: str) -> ExpectedFinding:
+    return _expect("MAX-AD-UNIT-MISMATCH", [APP_GRADLE, ADS], unit_id)
+
 
 SDK_OUTDATED = Edit(ROOT_GRADLE, "applovinSdkVersion = '13.7.1'", "applovinSdkVersion = '13.6.4'")
 NO_MEDIATION_PROVIDER = Edit(ADS, "\t\t\t\t.setMediationProvider(AppLovinMediationProvider.MAX)\n")
@@ -445,12 +503,16 @@ CASES = [
         "No Unity Ads adapter.",
         [NO_UNITY_ADAPTER],
         [_expect("MAX-NETWORK-MISSING", [APP_GRADLE], "UnityAds")],
+        board=[SAMPLE_ADMOB_APP_ID, _expect("MAX-NETWORK-NOT-INTEGRATED", [APP_GRADLE], "Unity")],
     ),
     _spd(
         "network_missing_admob",
         "No Google AdMob adapter; the manifest still has the AdMob app ID.",
         [NO_GOOGLE_ADAPTER],
         [_expect("MAX-NETWORK-MISSING", [APP_GRADLE], "Google")],
+        # Without the adapter, the manifest's AdMob app ID is unused
+        board=[_expect("MAX-NETWORK-NOT-INTEGRATED", [APP_GRADLE], "Google")],
+        board_acceptable=[SAMPLE_ADMOB_APP_ID],
     ),
     _spd(
         "cmp_missing",
@@ -501,6 +563,7 @@ CASES = [
             _expect("MAX-NETWORK-MISSING", [APP_GRADLE], "UnityAds"),
             _expect("MAX-CMP-MISSING", [ADS]),
         ],
+        board=[SAMPLE_ADMOB_APP_ID, _expect("MAX-NETWORK-NOT-INTEGRATED", [APP_GRADLE], "Unity")],
     ),
     _spd(
         "multi_init_config",
@@ -533,10 +596,11 @@ CASES = [
                 "\t\t<!-- Required by the Google AdMob adapter; this is Google's sample app ID -->\n"
                 "\t\t<meta-data\n"
                 '\t\t\tandroid:name="com.google.android.gms.ads.APPLICATION_ID"\n'
-                '\t\t\tandroid:value="ca-app-pub-3940256099942544~3347511713"/>\n',
+                f'\t\t\tandroid:value="{SAMPLE_ADMOB_APP_ID_VALUE}"/>\n',
             )
         ],
         [_expect("MAX-ADMOB-APP-ID-MISSING", [MANIFEST, APP_GRADLE])],
+        board=[],
     ),
     _spd(
         "ad_show_missing",
@@ -561,6 +625,76 @@ CASES = [
         # The shared listener reloads only the first interstitial, so the floors one is never
         # reloaded after it is shown
         [_expect("MAX-AD-RELOAD-MISSING", [ADS], "interstitial")],
+    ),
+    # --- Only against the MAX account (the board suite) ---
+    _spd(
+        "board_clean",
+        "Clean, with the account's AdMob app ID in the manifest instead of Google's sample one.",
+        ACCOUNT_ADMOB_APP_ID,
+        [],
+        board=[],
+        board_only=True,
+    ),
+    _spd(
+        "account_network_not_enabled",
+        "The account does not enable Unity Ads for the app, which still ships its adapter.",
+        [],
+        [],
+        board=[SAMPLE_ADMOB_APP_ID, _expect("MAX-NETWORK-NOT-ENABLED", [APP_GRADLE], "Unity")],
+        account=AccountChanges(disabled_networks=("UNITY_NETWORK",)),
+        board_only=True,
+    ),
+    _spd(
+        "account_network_not_integrated",
+        "The account enables Mintegral for the app, which has no Mintegral adapter.",
+        [],
+        [],
+        board=[
+            SAMPLE_ADMOB_APP_ID,
+            _expect("MAX-NETWORK-NOT-INTEGRATED", [APP_GRADLE], "Mintegral"),
+        ],
+        account=AccountChanges(enabled_networks=("MINTEGRAL_NETWORK",)),
+        board_only=True,
+    ),
+    _spd(
+        "ad_unit_hardcoded",
+        "Clean: the release build writes the account's interstitial ad unit ID in build.gradle.",
+        [_release_ad_unit(INTERSTITIAL)],
+        [],
+        board_only=True,
+    ),
+    _spd(
+        "ad_unit_wrong_format",
+        "The release build's interstitial uses the account's rewarded ad unit ID.",
+        [_release_ad_unit(MAX_APP.ad_units["android"]["rewarded"])],
+        [],
+        board=[SAMPLE_ADMOB_APP_ID, _ad_unit_mismatch(MAX_APP.ad_units["android"]["rewarded"])],
+        board_only=True,
+    ),
+    _spd(
+        "ad_unit_wrong_platform",
+        "The release build's interstitial uses the iOS app's interstitial ad unit ID.",
+        [_release_ad_unit(MAX_APP.ad_units["ios"]["interstitial"])],
+        [],
+        board=[SAMPLE_ADMOB_APP_ID, _ad_unit_mismatch(MAX_APP.ad_units["ios"]["interstitial"])],
+        board_only=True,
+    ),
+    _spd(
+        "ad_unit_disabled",
+        "The release build's interstitial ad unit is disabled in the account.",
+        [_release_ad_unit(INTERSTITIAL)],
+        [],
+        board=[SAMPLE_ADMOB_APP_ID, _ad_unit_mismatch(INTERSTITIAL)],
+        account=AccountChanges(disabled_ad_units=(INTERSTITIAL,)),
+        board_only=True,
+    ),
+    _spd(
+        "ad_unit_unknown",
+        "The release build's interstitial ad unit ID is not in the account.",
+        [_release_ad_unit(UNKNOWN_AD_UNIT)],
+        [],
+        board=[SAMPLE_ADMOB_APP_ID, _ad_unit_mismatch(UNKNOWN_AD_UNIT)],
+        board_only=True,
     ),
     *MINDUSTRY_CASES,
 ]

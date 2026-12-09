@@ -13,6 +13,10 @@ Write each eval case as a Harbor task directory: a copy of `task_template/`, plu
       solution/solve.sh       (template) copies solution/report.json into place
       solution/report.json    the expected findings as a report
 
+The `board` suite's tasks also have the case's MAX account at environment/max/account.json
+(/max/account.json in the container), served by the mock MAX API the agent starts; its cases
+also expect what the account shows (`Case.board_findings`).
+
 The agent sees only /app and the instruction; Harbor copies tests/ in after the agent ran.
 `harbor run -a oracle` runs solve.sh instead of an agent and must score 1 on every task.
 
@@ -32,15 +36,17 @@ from typing import Literal
 
 from adtech_agents.admon_scoring import AdMonCase
 from adtech_agents.evals import load_cases
+from adtech_agents.max_api.schemas import MaxAccount
 from adtech_agents.rules import PLATFORMS, RULES, render_rule_ids
 from adtech_agents.schemas import AdMonAnswer, AgentOutput, Evidence, Finding
 from adtech_agents.scoring import ScoredCase
 from tests.harbor_eval.admon_cases import ADMON_CASES, AdMonEvalCase
 from tests.real_world.cases import CASES
-from tests.real_world.gh_game_source_utils import checkout_case
+from tests.real_world.gh_game_source_utils import Case, checkout_case
+from tests.real_world.max_account import max_account
 
-Suite = Literal["fixtures", "real-world", "admon"]
-SUITES: tuple[Suite, ...] = ("fixtures", "real-world", "admon")
+Suite = Literal["fixtures", "real-world", "board", "admon"]
+SUITES: tuple[Suite, ...] = ("fixtures", "real-world", "board", "admon")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_SUITE = REPO_ROOT / "tests/evals/cases.jsonl"
@@ -60,7 +66,7 @@ def suite_case_ids(suite: Suite) -> list[str]:
         return [case.case.case_id for case in ADMON_CASES]
     if suite == "fixtures":
         return [case.case_id for case in load_cases(FIXTURE_SUITE)]
-    return [case.case_id for case in CASES if case.expected_findings is not None]
+    return [case.case_id for case in suite_cases(suite)]
 
 
 def export_suite(suite: Suite, out: Path, case_ids: list[str] | None = None) -> list[Path]:
@@ -71,16 +77,22 @@ def export_suite(suite: Suite, out: Path, case_ids: list[str] | None = None) -> 
     if suite == "admon":
         return _export_admon(out, case_ids)
     tasks = []
-    for case, app in _cases(suite, set(case_ids) if case_ids else None):
+    for case, app, account in _cases(suite, set(case_ids) if case_ids else None):
         task = out / case.case_id
         if task.exists():
             shutil.rmtree(task)
-        write_task(task, case, app, suite)
+        write_task(task, case, app, suite, account)
         tasks.append(task)
     return tasks
 
 
-def write_task(task: Path, case: ScoredCase, app: Path, suite: Suite) -> None:
+def write_task(
+    task: Path, case: ScoredCase, app: Path, suite: Suite, account: MaxAccount | None = None
+) -> None:
+    """
+    With `account`, the task's container also holds it at /max/account.json, for the mock MAX
+    API the agent starts (`--ak board=true`).
+    """
     shutil.copytree(TEMPLATE, task, ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
     fill = {
         "case_id": case.case_id,
@@ -88,11 +100,16 @@ def write_task(task: Path, case: ScoredCase, app: Path, suite: Suite) -> None:
         "rule_ids": render_rule_ids(PLATFORMS),
         "schema": json.dumps(AgentOutput.model_json_schema(), indent=2),
         "pydantic": version("pydantic"),
+        "copy_account": "" if account is None else "COPY max/ /max/\n",
     }
     for name in FILLED:
         path = task / name
         path.write_text(path.read_text(encoding="utf-8").format(**fill), encoding="utf-8")
     shutil.copytree(app, task / "environment/app", ignore=shutil.ignore_patterns(".git"))
+    if account is not None:
+        path = task / "environment/max/account.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(account.model_dump_json(indent=2) + "\n")
     (task / "tests/case.json").write_text(case.model_dump_json(indent=2) + "\n")
     _copy_scoring(task, SCORING_MODULES)
     report = oracle_report(case).model_dump_json(indent=2)
@@ -181,24 +198,31 @@ def oracle_report(case: ScoredCase) -> AgentOutput:
     )
 
 
+def suite_cases(suite: Literal["real-world", "board"]) -> list[Case]:
+    """
+    The scored real-world cases of a suite: the board suite has them all, the real-world suite
+    all but those whose defect only the MAX account shows.
+    """
+    board = suite == "board"
+    return [c for c in CASES if c.expected_findings is not None and (board or not c.board_only)]
+
+
 def _cases(
-    suite: Literal["fixtures", "real-world"], only: set[str] | None
-) -> Iterator[tuple[ScoredCase, Path]]:
+    suite: Literal["fixtures", "real-world", "board"], only: set[str] | None
+) -> Iterator[tuple[ScoredCase, Path, MaxAccount | None]]:
     if suite == "fixtures":
         for eval_case in load_cases(FIXTURE_SUITE):
             if only is None or eval_case.case_id in only:
-                yield _scored(eval_case), (FIXTURE_SUITE.parent / eval_case.fixture).resolve()
+                app = (FIXTURE_SUITE.parent / eval_case.fixture).resolve()
+                yield _scored(eval_case), app, None
         return
-    for case in CASES:
-        if case.expected_findings is None or (only is not None and case.case_id not in only):
+    board = suite == "board"
+    for case in suite_cases(suite):
+        if only is not None and case.case_id not in only:
             continue
-        scored = ScoredCase(
-            case_id=case.case_id,
-            expected_findings=case.expected_findings,
-            acceptable_findings=case.acceptable_findings,
-        )
+        account = max_account(changes=case.account) if board else None
         with checkout_case(case) as app:
-            yield scored, app
+            yield case.scored(board), app, account
 
 
 def _scored(case: ScoredCase) -> ScoredCase:

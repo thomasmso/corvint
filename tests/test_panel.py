@@ -498,6 +498,17 @@ def test_suite_commands_for_the_oracle_and_admon(
         "-m",
         "openai/gpt-5-nano",
     ]
+    board = SuiteRecord(id="b", settings=SuiteSettings(suite="board", model="m"), started_at=now)
+    assert launcher._harbor_command(board, tasks)[-8:] == [
+        "-a",
+        "tests.harbor_eval.agent:CorvintAgent",
+        "-m",
+        "openai/m",
+        "--ak",
+        "auditor=platform",
+        "--ak",
+        "board=true",
+    ]
 
 
 def test_a_suite_needs_docker_and_shows_before_harbor_writes_its_job(

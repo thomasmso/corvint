@@ -118,7 +118,7 @@ export interface TrialRow {
   duration_s: number | null;
 }
 
-export type SuiteName = "real-world" | "fixtures" | "admon";
+export type SuiteName = "real-world" | "board" | "fixtures" | "admon";
 
 export interface SuiteSettings {
   suite: SuiteName;

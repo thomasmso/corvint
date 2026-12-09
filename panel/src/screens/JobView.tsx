@@ -27,7 +27,7 @@ export default function JobView({ name }: { name: string }) {
   const missed = cases.reduce((n, c) => n + c.missed.length, 0);
   const extra = cases.flatMap((c) => c.falsePositives);
   const errors = cases.reduce((n, c) => n + c.errors, 0);
-  const auditorSuite = job.suite === "real-world" || job.suite === "fixtures";
+  const auditorSuite = job.suite !== "admon";
 
   return (
     <div className="stack" style={{ gap: 16 }}>

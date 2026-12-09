@@ -65,6 +65,7 @@ class RunFailed(Exception):
 
 HARBOR_AGENTS = {
     "real-world": "tests.harbor_eval.agent:CorvintAgent",
+    "board": "tests.harbor_eval.agent:CorvintAgent",
     "fixtures": "tests.harbor_eval.agent:CorvintAgent",
     "admon": "tests.harbor_eval.agent:AdMonAgent",
 }
@@ -163,9 +164,10 @@ class Launcher:
             if settings.board:
                 self._step(record, "Starting the mock MAX API")
                 account = folder / "max_account.json"
-                self._setup(
-                    self._command("tests.real_world", "max-account", "--out", str(account)), folder
-                )
+                write = ["max-account", "--out", str(account)]
+                if settings.case_id:
+                    write += ["--case", settings.case_id]
+                self._setup(self._command("tests.real_world", *write), folder)
                 port = _free_port()
                 env["MAX_API_KEY"] = secrets.token_urlsafe(24)
                 serve = ["serve", "--account", str(account), "--port", str(port)]
@@ -196,7 +198,7 @@ class Launcher:
                 record.findings = len(report.findings)
                 if settings.case_id:
                     self._step(record, "Scoring")
-                    record.score = self._score(settings.case_id, folder)
+                    record.score = self._score(settings.case_id, folder, settings.board)
                 record.status = "finished"
         except (RunFailed, OSError, ValidationError, subprocess.SubprocessError) as exc:
             record.status = "stopped" if record.id in self._stopping else "error"
@@ -273,6 +275,8 @@ class Launcher:
         command += ["-a", HARBOR_AGENTS[settings.suite], "-m", f"openai/{settings.model}"]
         if settings.suite != "admon":
             command += ["--ak", f"auditor={settings.auditor}"]
+        if settings.suite == "board":
+            command += ["--ak", "board=true"]
         return command
 
     def _tracked(
@@ -331,13 +335,11 @@ class Launcher:
             raise RunFailed(_last_error(folder / "setup.log") or f"{' '.join(command[-4:])} failed")
         return result.stdout.decode()
 
-    def _score(self, case_id: str, folder: Path) -> CaseScore:
-        output = self._setup(
-            self._command(
-                "tests.real_world", "score", case_id, "--report", str(folder / "report.json")
-            ),
-            folder,
-        )
+    def _score(self, case_id: str, folder: Path, board: bool) -> CaseScore:
+        score = ["score", case_id, "--report", str(folder / "report.json")]
+        if board:
+            score.append("--board")
+        output = self._setup(self._command("tests.real_world", *score), folder)
         return CaseScore.model_validate_json(output)
 
     def _step(self, record: RunRecord, step: str) -> None:

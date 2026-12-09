@@ -53,7 +53,7 @@ PANEL_HEADER = "X-Corvint-Panel"
 MAX_BODY_BYTES = 64 * 1024
 EVENT_POLL_SECONDS = 0.25
 EVENT_HEARTBEAT_SECONDS = 15.0
-AUDITOR_SUITES = ("real-world", "fixtures")
+AUDITOR_SUITES = ("real-world", "board", "fixtures")
 
 
 class PanelServer(ThreadingHTTPServer):

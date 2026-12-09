@@ -32,7 +32,7 @@ from adtech_agents.reference_data import ReferenceData
 from adtech_agents.schemas import IosProjectInfo, ProjectInfo
 from adtech_agents.scoring import ScoredCase
 from adtech_agents.tools.inspect_app_project import UnsupportedProjectError, inspect_app_project
-from tests.harbor_eval.export import FIXTURE_SUITE, REPO_ROOT, Suite
+from tests.harbor_eval.export import FIXTURE_SUITE, REPO_ROOT, Suite, suite_cases
 from tests.real_world.cases import CASES
 from tests.real_world.gh_game_source_utils import (
     CACHE_DIR,
@@ -77,12 +77,12 @@ def check_suite(
             if not only or case.case_id in only:
                 app = (FIXTURE_SUITE.parent / case.fixture).resolve()
                 checks.append(lambda c=case, a=app: _check_fixture(c, a, reference, config))
-    elif suite == "real-world":
+    elif suite in ("real-world", "board"):
         base = _digest(reference.model_dump_json(), *(path.read_bytes() for path in CODE))
-        for real in CASES:
-            if real.expected_findings is not None and (not only or real.case_id in only):
-                key = keys[real.case_id] = _digest(base, repr(real))
-                if key in cached:
+        keys = {real.case_id: _digest(base, repr(real)) for real in CASES}
+        for real in suite_cases(suite):
+            if not only or real.case_id in only:
+                if (key := keys[real.case_id]) in cached:
                     known = CaseCheck(case_id=real.case_id, problems=cached[key])
                     checks.append(lambda known=known: known)
                 else:
@@ -90,9 +90,10 @@ def check_suite(
     with ThreadPoolExecutor(WORKERS) as pool:
         results = list(pool.map(lambda check: check(), checks))
     if keys:
-        # A full check replaces the cache, so results for old code or data do not pile up
-        fresh = {keys[r.case_id]: r.problems for r in results}
-        _save_results(cached | fresh if only else fresh)
+        # Results for old code, data or cases do not pile up
+        current = set(keys.values())
+        kept = {key: problems for key, problems in cached.items() if key in current}
+        _save_results(kept | {keys[r.case_id]: r.problems for r in results})
     return results
 
 

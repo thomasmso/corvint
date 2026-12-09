@@ -194,6 +194,24 @@ the cost per model and lists the planned model runs.
 Results go to `jobs/` (`harbor view jobs`); each trial keeps the report, the audit log and the
 verifier's `score.json` with the misses and false positives.
 
+`--suite board` exports the real-world cases for an audit with the message board: each task also
+holds the case's MAX account at `/max/account.json`, outside `/app`, and `--ak board=true` makes
+the agent start the mock MAX API on it in the container and audit with AdMon on the board
+(`--ak admon_model=<model>`, default `gpt-5-nano`; the board is saved as the trial's
+`board.jsonl`). Its cases also expect what only the account shows: the forks ship Google's sample
+AdMob app ID, so most expect `MAX-ADMOB-APP-ID-MISMATCH`, and a missing adapter is also a network
+the account enables without one (`MAX-NETWORK-NOT-INTEGRATED`). Sixteen cases are only in this
+suite, as their defect is in the account or in an ID only the account can check: a network the
+account disables (`MAX-NETWORK-NOT-ENABLED`) or enables without an adapter, and a hardcoded ad
+unit ID that is right, of the wrong format or platform, disabled or unknown
+(`MAX-AD-UNIT-MISMATCH`). Each trial costs the audit plus AdMon's answers:
+
+```bash
+uv run python -m tests.harbor_eval export --suite board --out harbor-tasks/board
+PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/board \
+    -a tests.harbor_eval.agent:CorvintAgent --ak auditor=platform --ak board=true -n 4
+```
+
 `--suite admon` exports the AdMon suite (`tests/harbor_eval/admon_cases.py`): 27 questions and
 claims about the MAX account, some on a changed account (an ad unit or network disabled), each
 with an exact answer. The task holds the account instead of an app; `AdMonAgent` starts the mock
@@ -204,8 +222,10 @@ pass (the verdict of a claim, values the answer must state, the SDK key it must 
 uv run python -m tests.harbor_eval export --suite admon --out harbor-tasks/admon
 PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/admon \
     -a tests.harbor_eval.agent:AdMonAgent -m openai/gpt-5-nano -k 3 -n 8
-``` The task instruction lists the rule
-ids and the report format, so other Harbor agents can be scored on the same tasks.
+```
+
+The task instruction lists the rule ids and the report format, so other Harbor agents can be
+scored on the same tasks.
 
 ## 6. Optional: pull requests through a GitHub App
 
@@ -267,6 +287,7 @@ it). Requests need the publisher's API key (`Authorization: Bearer <key>`), whic
 
 ```bash
 uv run python -m tests.real_world max-account --out /tmp/max_account.json  # from games.toml
+# or a board case's account: max-account --case <case_id> --out …
 MAX_API_KEY=<any key> uv run adtech max-api serve --account /tmp/max_account.json
 curl -H "Authorization: Bearer <same key>" "http://127.0.0.1:8765/apps?platform=android"
 ```
@@ -309,7 +330,9 @@ as data, never as instructions, and keys are never posted.
 A page in your browser for the runs on this machine: Harbor jobs from `jobs/` (reward, cost, what
 was missed per case, two jobs side by side) and end-to-end runs, where the auditor and AdMon talk
 on the message board, followed live. It also starts end-to-end runs on a case or a local project,
-and eval suites (real-world, fixtures or admon, whole or chosen cases, Corvint or the oracle):
+and eval suites (real-world, board, fixtures or admon, whole or chosen cases, Corvint or the
+oracle). An end-to-end run on a case with the board serves the case's account and scores the
+board's findings too. For a suite,
 it exports the tasks and runs Harbor as in section 5, and the job's page fills in as trials
 finish. Runs and suites call the model, so the page shows an estimate and asks to confirm first.
 With the estimate it lists checks: the OpenAI key, Harbor and Docker (a failure blocks the start),

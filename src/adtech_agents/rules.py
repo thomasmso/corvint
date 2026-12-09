@@ -38,6 +38,11 @@ RuleId = Literal[
     "MAX-NETWORK-MISSING",
     # Privacy
     "MAX-CMP-MISSING",
+    # The MAX account
+    "MAX-AD-UNIT-MISMATCH",
+    "MAX-ADMOB-APP-ID-MISMATCH",
+    "MAX-NETWORK-NOT-INTEGRATED",
+    "MAX-NETWORK-NOT-ENABLED",
     # Anything else
     "MAX-OTHER",
 ]
@@ -87,6 +92,29 @@ _DUPLICATE_AD_UNIT = RuleText(
     "Each ad unit ID has one ad object, which may be shown at several placements (showAd with a "
     "placement name). Different settings that might hold the same value do not count.",
     _AD_FORMAT_SUBJECT,
+)
+# Facts only the MAX account holds; without a message board member who sees it, never reported
+_NO_ACCOUNT = "The MAX account was not checked (there is no message board, or no member answered)"
+_AD_UNIT_MISMATCH = RuleText(
+    "An ad unit ID written in the repository (code, build file or Info.plist) is, according to "
+    "the MAX account, not one of the app's ad units, disabled, for another platform, or of "
+    "another ad format than the ad object the code creates with it.",
+    f"{_NO_ACCOUNT}, or the ad unit ID comes from a build property the repository does not "
+    "contain, or the account shows the ID as an enabled ad unit of this app, platform and format.",
+    "ad unit ID",
+)
+_NETWORK_NOT_INTEGRATED = RuleText(
+    "The MAX account enables a mediation network for this app, and the app has no adapter for "
+    "it. One finding per network.",
+    f"{_NO_ACCOUNT}, or the app has the network's adapter. A baseline adapter missing without "
+    "the account is MAX-NETWORK-MISSING.",
+    "the network's name as the account shows it, e.g. 'Unity Ads'",
+)
+_NETWORK_NOT_ENABLED = RuleText(
+    "The app has a mediation adapter for a network the MAX account does not enable for this "
+    "app, so the adapter initializes but never fills. One finding per network.",
+    f"{_NO_ACCOUNT}, or the account enables the network for this app.",
+    "the network's name as the account shows it, e.g. 'Unity Ads'",
 )
 _OTHER = RuleText(
     "A concrete MAX integration defect with direct evidence that no other rule covers.",
@@ -416,6 +444,49 @@ RULES: tuple[Rule, ...] = (
             "'consent flow'",
         ),
         policy="every app needs a consent flow, whichever regions it ships in.",
+    ),
+    # --- The MAX account ---
+    Rule(
+        "MAX-AD-UNIT-MISMATCH",
+        "high",
+        "Ad unit ID does not match the MAX account",
+        _AD_UNIT_MISMATCH,
+        _AD_UNIT_MISMATCH,
+    ),
+    Rule(
+        "MAX-ADMOB-APP-ID-MISMATCH",
+        "high",
+        "AdMob app ID differs from the MAX account's",
+        RuleText(
+            "The app's Info.plist sets GADApplicationIdentifier to another value than the AdMob "
+            "app ID the MAX account has for this app (Google's sample app ID included).",
+            f"{_NO_ACCOUNT}, or the account has no AdMob app ID for the app, or the Info.plist "
+            "sets none (that is MAX-ADMOB-APP-ID-MISSING), or the values are equal.",
+            "Info.plist path",
+        ),
+        RuleText(
+            "An AndroidManifest.xml sets the com.google.android.gms.ads.APPLICATION_ID meta-data "
+            "to another value than the AdMob app ID the MAX account has for this app (Google's "
+            "sample app ID included).",
+            f"{_NO_ACCOUNT}, or the account has no AdMob app ID for the app, or the value comes "
+            "from a manifest placeholder the repository does not contain, or no manifest sets "
+            "one (that is MAX-ADMOB-APP-ID-MISSING), or the values are equal.",
+            "AndroidManifest.xml path",
+        ),
+    ),
+    Rule(
+        "MAX-NETWORK-NOT-INTEGRATED",
+        "medium",
+        "Network enabled in the MAX account has no adapter",
+        _NETWORK_NOT_INTEGRATED,
+        _NETWORK_NOT_INTEGRATED,
+    ),
+    Rule(
+        "MAX-NETWORK-NOT-ENABLED",
+        "medium",
+        "Adapter for a network the MAX account does not enable",
+        _NETWORK_NOT_ENABLED,
+        _NETWORK_NOT_ENABLED,
     ),
     # --- Anything else ---
     Rule("MAX-OTHER", "low", "Other MAX defect", _OTHER, _OTHER),

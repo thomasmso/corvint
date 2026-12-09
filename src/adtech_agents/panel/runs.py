@@ -74,8 +74,8 @@ class RunSettings(BaseModel):
         return self
 
 
-SuiteName = Literal["real-world", "fixtures", "admon"]
-SUITE_NAMES: tuple[SuiteName, ...] = ("real-world", "fixtures", "admon")
+SuiteName = Literal["real-world", "board", "fixtures", "admon"]
+SUITE_NAMES: tuple[SuiteName, ...] = ("real-world", "board", "fixtures", "admon")
 MAX_SUITE_CASES = 200
 
 
@@ -93,7 +93,7 @@ class SuiteSettings(BaseModel):
     """
     auditor: AuditorMode = "platform"
     """
-    For the real-world and fixtures suites.
+    For the real-world, board and fixtures suites.
     """
     model: str | None = None
     """

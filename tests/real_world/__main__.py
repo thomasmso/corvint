@@ -4,12 +4,13 @@ Inspect real-world cases:
     uv run python -m tests.real_world list [--json]
     uv run python -m tests.real_world checkout <case_id> --out <dir>
     uv run python -m tests.real_world verify
-    uv run python -m tests.real_world max-account --out <file>
-    uv run python -m tests.real_world score <case_id> --report <adtech audit output>
+    uv run python -m tests.real_world max-account [--case <case_id>] --out <file>
+    uv run python -m tests.real_world score <case_id> --report <adtech audit output> [--board]
 
 A checked-out case is a git worktree of the pinned commit, so `git -C <dir> diff` shows every
 change the case made. Delete the directory when done. `verify` checks out every case and compares
-its tree hash with the recorded one.
+its tree hash with the recorded one. A case's MAX account (`max-account --case`) is the one its
+board run serves, and `score --board` also expects what that account shows.
 """
 
 from __future__ import annotations
@@ -20,9 +21,14 @@ import sys
 from pathlib import Path
 
 from adtech_agents.schemas import AuditReport
-from adtech_agents.scoring import ScoredCase, score_case
+from adtech_agents.scoring import score_case
 from tests.real_world.cases import CASES, find_case
-from tests.real_world.gh_game_source_utils import CACHE_DIR, checkout_case, tree_hash
+from tests.real_world.gh_game_source_utils import (
+    CACHE_DIR,
+    NO_CHANGES,
+    checkout_case,
+    tree_hash,
+)
 from tests.real_world.max_account import max_account
 
 
@@ -38,12 +44,16 @@ def main() -> int:
     account = commands.add_parser(
         "max-account", help="Write the mock MAX API's account (for `adtech max-api serve`)."
     )
+    account.add_argument("--case", dest="case_id", help="The account as this case changes it.")
     account.add_argument("--out", type=Path, required=True)
     score = commands.add_parser(
         "score", help="Score a report (`adtech audit`'s output) against a case; prints JSON."
     )
     score.add_argument("case_id")
     score.add_argument("--report", type=Path, required=True)
+    score.add_argument(
+        "--board", action="store_true", help="The audit had the message board: expect its findings."
+    )
     args = parser.parse_args()
 
     match args.command:
@@ -53,6 +63,7 @@ def main() -> int:
                     "case_id": case.case_id,
                     "description": case.description,
                     "scored": case.expected_findings is not None,
+                    "board_only": case.board_only,
                 }
                 for case in CASES
             ]
@@ -60,7 +71,8 @@ def main() -> int:
         case "list":
             for case in CASES:
                 scored = "scored" if case.expected_findings is not None else "base  "
-                print(f"{case.case_id:40} {scored}  {case.description}")
+                board = "board" if case.board_only else "     "
+                print(f"{case.case_id:40} {scored} {board}  {case.description}")
         case "checkout":
             case = find_case(args.case_id)
             with checkout_case(case, args.out) as path:
@@ -79,7 +91,8 @@ def main() -> int:
                     print(f"CHANGED  {case.case_id}: recorded {case.tree_hash}, got {actual}")
             return 1 if failed else 0
         case "max-account":
-            args.out.write_text(max_account().model_dump_json(indent=2) + "\n")
+            changes = find_case(args.case_id).account if args.case_id else NO_CHANGES
+            args.out.write_text(max_account(changes=changes).model_dump_json(indent=2) + "\n")
             print(f"Wrote {args.out}")
         case "score":
             case = find_case(args.case_id)
@@ -87,12 +100,7 @@ def main() -> int:
                 print(f"{case.case_id} is not scored", file=sys.stderr)
                 return 1
             report = AuditReport.model_validate_json(args.report.read_text())
-            scored = ScoredCase(
-                case_id=case.case_id,
-                expected_findings=case.expected_findings,
-                acceptable_findings=case.acceptable_findings,
-            )
-            print(score_case(report.findings, scored).model_dump_json())
+            print(score_case(report.findings, case.scored(args.board)).model_dump_json())
     return 0
 
 
