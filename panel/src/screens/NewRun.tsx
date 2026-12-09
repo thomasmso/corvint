@@ -78,11 +78,14 @@ export function ConfirmButton({ checks, starting, onClick }: { checks: Check[] |
   );
 }
 
+/** The demo case: listed first and chosen by default. */
+const FIRST_CASE = "spd_android_max_multi_fixable";
+
 export default function NewRun() {
   const [options, setOptions] = useState<Options | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState<"case" | "repo">("case");
-  const [caseId, setCaseId] = useState("spd_android_max_clean");
+  const [caseId, setCaseId] = useState(FIRST_CASE);
   const [repo, setRepo] = useState("");
   const [auditor, setAuditor] = useState("platform");
   const [auditorModel, setAuditorModel] = useState(DEFAULT);
@@ -155,11 +158,13 @@ export default function NewRun() {
           <label className="field">
             Case
             <select value={caseId} onChange={(e) => setCaseId(e.target.value)}>
-              {options.cases.map((c) => (
-                <option key={c.case_id} value={c.case_id}>
-                  {c.case_id}
-                </option>
-              ))}
+              {[...options.cases]
+                .sort((a, b) => Number(b.case_id === FIRST_CASE) - Number(a.case_id === FIRST_CASE))
+                .map((c) => (
+                  <option key={c.case_id} value={c.case_id}>
+                    {c.case_id}
+                  </option>
+                ))}
             </select>
             <span className="muted">{options.cases.find((c) => c.case_id === caseId)?.description}</span>
           </label>
