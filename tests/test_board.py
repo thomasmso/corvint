@@ -13,7 +13,7 @@ from agents.tool_context import ToolContext
 
 from adtech_agents import board as board_module
 from adtech_agents.agents.max_audit_agent import AuditorMode, build_audit_agent
-from adtech_agents.board import Board, BoardError, BoardMessage, BoardSeat
+from adtech_agents.board import Board, BoardError, BoardMessage, BoardSeat, render_board_section
 from adtech_agents.config import Config
 from adtech_agents.context import Context
 from adtech_agents.reference_data import load_reference_data
@@ -159,9 +159,12 @@ def test_with_board_lists_the_other_members_and_adds_the_tools() -> None:
     section = agent.instructions.split("## Message board", 1)[1]
     assert "- admon: AdMon" in section
     assert "- auditor:" not in section
-    assert "send it to AdMon exactly as written" in section
+    assert "Cannot see the app's code or any file" in section
+    assert "AdMon cannot read the code" in section
+    assert "character for character" in section
     names = {t.name for t in agent.tools if isinstance(t, FunctionTool)}
     assert {"post_message", "wait_for_reply", "read_messages", "search_code"} <= names
+    assert "AdMon cannot read the code" not in render_board_section("admon")
 
 
 def test_admon_answers_a_question_with_an_answer_not_a_verdict(tmp_path: Path) -> None:
