@@ -58,33 +58,33 @@ def _mindustry(
 # Printed by `python -m tests.real_world verify`
 MINDUSTRY_TREE_HASHES = {
     "upstream": "be45c7b796d0698542fbf3aad46d9df4b9ad5ac4",
-    "clean": "17a88f32e5e1a31b75c3e57a96a9edb285624a4a",
-    "sdk_outdated": "ff78b72dc2ffb951a654a4aea3429978c4251c7a",
-    "mediation_provider_missing": "6e0c14384b00ca439ed8dd61fb36f4539ce15073",
-    "sdk_key_missing": "1ceae01621cecf0985c11bc19d9843b2c3f015e6",
-    "init_not_at_launch": "4a09e5e1318ebeab74c6301555706b761d367098",
-    "no_ad_format": "1c1d624a77e11e4b5ad43c5037cf756590f3dd9c",
-    "ad_load_missing": "a87c06fce62b6e1e21d48793c6f40d9034f38104",
-    "ad_delegate_missing": "a931b2c14ee27f7a8fa465dd381fd21ae644bd93",
-    "ad_reload_missing_on_hide": "51b912298984f64da3b4805492b47b8415506213",
-    "ad_reload_missing_on_display_fail": "178a27e857d78dce6d955e01105e11411ab8fb69",
-    "ad_reload_missing_on_load_fail": "8af1ef26d250a231a427437c6d00c346f163797a",
-    "load_before_init": "c3794f6944336aaf11151c8a275ebe92ac486dce",
-    "network_missing": "2d5b136746864747a3232bcb28ddbe0591a7d2bd",
-    "network_missing_admob": "7df89388b6db3db60d638a34dfff244034cbb38d",
-    "cmp_missing": "e27f2d4e918d67dd410639f186966cd27ff5e1cc",
-    "clean_att_consent": "fac7053b8f679ad15c6c5b8c625a86ef3fddc245",
-    "decoy_commented_load": "0a6be3368651825af91ef6d4046cb8641f281a26",
-    "decoy_dead_reload": "d5f8520b259564ffe3f8f9e0801ee8d1c2c8c741",
-    "decoy_sample_code": "460f532f20c98e58e6bfec2bdb4459a10e1e2ad3",
-    "multi_build_and_privacy": "e8f9452f38386c01a8c4a8caf1b85ec594789409",
-    "multi_init_config": "4f6bbd0be20b16de6de288bd9ba6c156ce5ffb5b",
-    "multi_ad_lifecycle": "57c61422dcb01dc4c25dc5304cd950147a5e3a8a",
-    "ad_show_missing": "ff22a0c051d28060b3bb597197d59a750f523356",
-    "duplicate_ad_unit": "64f38e24bd1347fa09aae25828959f8cefad8764",
-    "admob_app_id_missing": "1996447f501065d8b2e495bee6215f9a340b86c0",
-    "skadnetwork_missing": "093f78771d36aaa938043e364fcdc50889eeef0a",
-    "tracking_description_missing": "5b753afda2bc62bbdc168960decf902925a3d030",
+    "clean": "8e6b9a177eff2586412646ecf26aab0c46047bf6",
+    "sdk_outdated": "8ac2606be17b4a5dfae596c3216bfddcd3a05f0e",
+    "mediation_provider_missing": "fb2bd9144dfd0edfa9111115f2b4b207274f4316",
+    "sdk_key_missing": "afffc65f46b289bfeeabd24f788972b118cb9394",
+    "init_not_at_launch": "1c245ca778de99f832b63b215e7b9ba10bcd4cf3",
+    "no_ad_format": "eeb0c07521ccb36f636dd3b5ec09cf95c1cdf5bc",
+    "ad_load_missing": "9f4c4acaa8e4b09ae08e921813de11ba2efb4b86",
+    "ad_delegate_missing": "4a09fc040d9d0469213ba4b9785656016d080a20",
+    "ad_reload_missing_on_hide": "cd1057e2eda883741b591dae87714954269849a1",
+    "ad_reload_missing_on_display_fail": "87acb2bb9dd9c983de69d8c5a4fedb7ee41c6166",
+    "ad_reload_missing_on_load_fail": "1eeccef376f964458d30ee7e23d7c007a8d34e16",
+    "load_before_init": "2417ab7a9ff1f66c6986ef2437cd6e60000ec6bc",
+    "network_missing": "633bba57c12775accdec238fc5ed1e55c57b3657",
+    "network_missing_admob": "02ee9af6b9ce02c4df77ed38e6fb8a3bfe54ad85",
+    "cmp_missing": "48998df703a3c1ae3348761975d7d41e49feb682",
+    "clean_att_consent": "ba2f6cc27c871dd3de3e906e30f2a5c9ef0b14bf",
+    "decoy_commented_load": "e402fffe375e1ae69adf0771b0614870871ef59d",
+    "decoy_dead_reload": "3f58c1c43a0f6536c1259722cdb39a65fa754e3c",
+    "decoy_sample_code": "77db18fab96b56020d4d5e38576769e7a68b146c",
+    "multi_build_and_privacy": "4eee5bfbff6272705fd29e288e8cc5d0a3e68240",
+    "multi_init_config": "289b575fd1aa48357829f8fe2c82382f334bb4e2",
+    "multi_ad_lifecycle": "8f33e6b270b8cc9ff625ffb378838b337ee1ccce",
+    "ad_show_missing": "656da2d5cd5e2c515b8480892cc7efca77b4edb4",
+    "duplicate_ad_unit": "c24bfc4a74cb39ba7e3d7b0de4a11edc1551a0f0",
+    "admob_app_id_missing": "e04564773e2e44ab159c482c5f2260f8a0feb50b",
+    "skadnetwork_missing": "853128549f09acf533ad6e1a53bc920d69886e2d",
+    "tracking_description_missing": "cd74942dc526fbbaba62f83c3ba8e324d5481f2e",
 }
 
 
@@ -93,12 +93,12 @@ MINDUSTRY_TREE_HASHES = {
 SDK_OUTDATED = [
     Edit(
         GRADLE,
-        "    //Java bindings for AppLovinSDK 13.7.0; the native frameworks come from fetchMaxFrameworks\n"
+        "    //Java bindings for the AppLovinSDK 13.7 API; the native frameworks come from fetchMaxFrameworks\n"
         '    implementation "io.github.dkimitsa.robovm:robopods-applovinsdk-ios:13.7.0.0"\n',
-        "    //Java bindings for AppLovinSDK 13.6.4; the native frameworks come from fetchMaxFrameworks\n"
+        "    //Java bindings for the AppLovinSDK 13.6 API; the native frameworks come from fetchMaxFrameworks\n"
         '    implementation "io.github.dkimitsa.robovm:robopods-applovinsdk-ios:13.6.4.0"\n',
     ),
-    Edit(GRADLE, "applovin-ios-sdk-13.7.0.zip", "applovin-ios-sdk-13.6.4.zip"),
+    Edit(GRADLE, "applovin-ios-sdk-13.7.1.zip", "applovin-ios-sdk-13.6.4.zip"),
 ]
 NO_MEDIATION_PROVIDER = Edit(
     ADS, "            builder.setMediationProvider(ALMediationProviders.MAX().toString());\n"

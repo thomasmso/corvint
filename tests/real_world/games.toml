@@ -44,7 +44,7 @@ submodule = "games/mindustry"
 # build for Xcode 27 and the Apple Silicon simulator, before any MAX code
 base_commit = "19a0f40d44514f4802a8b79770456e7e32e34da0"  # v160.8
 integration_branch = "max-integration"
-integration_commit = "01567ecba061e9391e96feefda68682536d31dbe"
+integration_commit = "2574538914a5ad51ef8cc304e6fd9406b3fcdf0c"
 engine = "Arc (libGDX-like), RoboVM"
 # Its Android module has no MAX: only the RoboVM iOS app is integrated
 platforms = ["ios"]
