@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -208,6 +208,23 @@ class BoardSeat:
 
     board: Board
     member: MemberName
+    seen: set[str] = field(default_factory=set)
+    """
+    IDs of the messages the member's tools have shown it.
+    """
+
+    def unanswered(self, start: int = 0) -> list[BoardMessage]:
+        """
+        The member's questions and claims from index `start` on whose reply it has not seen.
+        """
+        replies = {m.reply_to: m.id for m in self.board.messages if _is_for(m, self.member)}
+        return [
+            m
+            for m in self.board.messages[start:]
+            if m.sender == self.member
+            and m.kind in ("question", "claim")
+            and replies.get(m.id) not in self.seen
+        ]
 
 
 def render_board_section(member: MemberName) -> str:

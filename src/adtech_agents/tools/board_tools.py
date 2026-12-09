@@ -32,7 +32,10 @@ def _seat(ctx: RunContextWrapper[Any]) -> BoardSeat:
     return seat
 
 
-def _shown(message: BoardMessage) -> dict[str, Any]:
+def shown(message: BoardMessage) -> dict[str, Any]:
+    """
+    A message as the model sees it.
+    """
     return message.model_dump(exclude={"run_id", "waited_ms"})
 
 
@@ -84,14 +87,15 @@ async def wait_for_reply_tool(
     timeout = min(max(timeout_seconds, 1), MAX_WAIT_SECONDS)
     found = await seat.board.wait_for(seat.member, timeout, reply_to=message_id)
     if found is not None:
-        return json.dumps({"reply": _shown(found[1])})
+        seat.seen.add(found[1].id)
+        return json.dumps({"reply": shown(found[1])})
     status = seat.board.status_of(message_id)
     if status is None:
         return json.dumps({"reply": None, "detail": f"no reply within {timeout} s"})
     return json.dumps(
         {
             "reply": None,
-            "status": _shown(status),
+            "status": shown(status),
             "detail": (
                 f"no reply within {timeout} s; {status.sender} is still working on "
                 f"{message_id}: call wait_for_reply again to get the reply"
@@ -109,7 +113,9 @@ async def read_messages_tool(ctx: RunContextWrapper[Any], since: str | None) -> 
         since: Only messages after this message ID, or null for all.
     """
     seat = _seat(ctx)
-    return json.dumps({"messages": [_shown(m) for m in seat.board.read(seat.member, since)]})
+    messages = seat.board.read(seat.member, since)
+    seat.seen.update(m.id for m in messages)
+    return json.dumps({"messages": [shown(m) for m in messages]})
 
 
 BOARD_TOOLS = [post_message_tool, wait_for_reply_tool, read_messages_tool]

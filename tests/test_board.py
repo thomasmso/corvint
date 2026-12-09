@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -17,7 +18,7 @@ from adtech_agents.config import Config
 from adtech_agents.context import Context
 from adtech_agents.reference_data import load_reference_data
 from adtech_agents.rules import Platform
-from adtech_agents.schemas import AccountFact, AdMonAnswer, AgentOutput
+from adtech_agents.schemas import AccountFact, AdMonAnswer, AgentOutput, AuditReport
 from adtech_agents.tools.board_tools import wait_for_reply_tool, with_board
 from adtech_agents.tools.common import AuditContext
 from adtech_agents.workflows import audit_max_integration_workflow as workflow
@@ -126,6 +127,24 @@ def test_wait_for_reply_says_when_the_other_member_is_still_working(tmp_path: Pa
     assert "admon is still working on m2: call wait_for_reply again" in working["detail"]
 
 
+def test_late_replies_skip_seen_replies_and_give_up_after_the_timeout(tmp_path: Path) -> None:
+    async def scenario() -> tuple[list[str], list[BoardMessage], list[BoardMessage]]:
+        board = Board(tmp_path / "board.jsonl")
+        seat = BoardSeat(board, "auditor")
+        await board.post("auditor", "admon", "question", "seen")
+        await board.post("admon", "auditor", "answer", "a1", reply_to="m1")
+        seat.seen.add("m2")
+        await board.post("auditor", "admon", "question", "never answered")
+        unanswered = [m.id for m in seat.unanswered()]
+        late = await workflow._late_replies(seat, 0, 0.05)
+        return unanswered, late, await workflow._late_replies(seat, len(board.messages), 1)
+
+    unanswered, late, nothing_asked = asyncio.run(scenario())
+    assert unanswered == ["m3"]
+    assert late == []
+    assert nothing_asked == []
+
+
 def test_with_board_lists_the_other_members_and_adds_the_tools() -> None:
     agent = with_board(build_audit_agent("platform", ("android",), SNAPSHOT), "auditor")
     assert isinstance(agent.instructions, str)
@@ -159,9 +178,15 @@ def test_admon_answers_a_question_with_an_answer_not_a_verdict(tmp_path: Path) -
     assert (answer.kind, answer.body) == ("answer", "Which app?")
 
 
-def test_audit_with_admon_on_the_board(
-    make_repo: MakeRepo, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def _audit_with_admon(
+    make_repo: MakeRepo,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    auditor_steps: Callable[[str], list[Any]],
+) -> tuple[AuditReport, list[BoardMessage], ScriptedModel, ScriptedModel, str]:
+    """
+    An audit on the board against the mock MAX API; `auditor_steps(claim)` scripts the auditor.
+    """
     root = make_repo(
         {
             "android/build.gradle": (
@@ -173,15 +198,7 @@ def test_audit_with_admon_on_the_board(
     account = max_account()
     unit = next(u for u in account.ad_units if u.platform == "android" and u.format == "rewarded")
     claim = f"Claim: {unit.id} is the Android interstitial ad unit."
-    auditor = ScriptedModel(
-        [
-            call("inspect_app_project"),
-            # m1 is the note for inspect_app_project
-            call("post_message", to="admon", kind="claim", body=claim, refs=None, reply_to=None),
-            call("wait_for_reply", message_id="m2", timeout_seconds=30),
-            reply(AgentOutput(summary="Checked with AdMon.", findings=[]).model_dump_json()),
-        ]
-    )
+    auditor = ScriptedModel(auditor_steps(claim))
     answer = AdMonAnswer(
         answer=f"{unit.id} is a rewarded unit, not an interstitial.",
         verdict="false",
@@ -207,9 +224,32 @@ def test_audit_with_admon_on_the_board(
             )
         finally:
             ctx.shutdown()
+    board_text = path.read_text()
+    assert FAKE_SDK_KEY not in board_text
+    assert API_KEY not in board_text
+    return report, _lines(path), auditor, admon, unit.id
 
+
+def _output(summary: str) -> Any:
+    return reply(AgentOutput(summary=summary, findings=[]).model_dump_json())
+
+
+def test_audit_with_admon_on_the_board(
+    make_repo: MakeRepo, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def steps(claim: str) -> list[Any]:
+        return [
+            call("inspect_app_project"),
+            # m1 is the note for inspect_app_project
+            call("post_message", to="admon", kind="claim", body=claim, refs=None, reply_to=None),
+            call("wait_for_reply", message_id="m2", timeout_seconds=30),
+            _output("Checked with AdMon."),
+        ]
+
+    report, messages, auditor, admon, unit_id = _audit_with_admon(
+        make_repo, monkeypatch, tmp_path, steps
+    )
     assert report.summary == "Checked with AdMon."
-    messages = _lines(path)
     assert [(m.sender, m.recipient, m.kind) for m in messages] == [
         ("auditor", "all", "note"),
         ("auditor", "admon", "claim"),
@@ -223,10 +263,32 @@ def test_audit_with_admon_on_the_board(
     assert note.waited_ms is not None
     assert verdict.reply_to == "m2"
     assert verdict.body.startswith("false: ")
-    assert verdict.refs[0].value == unit.id
+    assert verdict.refs[0].value == unit_id
     # AdMon got the claim; the auditor got AdMon's verdict back from wait_for_reply
-    assert claim in json.dumps(admon.inputs[0])
+    assert "is the Android interstitial ad unit" in json.dumps(admon.inputs[0])
     assert "rewarded unit, not an interstitial" in json.dumps(auditor.inputs[3])
-    board_text = path.read_text()
-    assert FAKE_SDK_KEY not in board_text
-    assert API_KEY not in board_text
+    assert len(auditor.inputs) == 4
+
+
+def test_auditor_that_finishes_without_waiting_revises_with_the_late_reply(
+    make_repo: MakeRepo, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def steps(claim: str) -> list[Any]:
+        return [
+            call("inspect_app_project"),
+            call("post_message", to="admon", kind="claim", body=claim, refs=None, reply_to=None),
+            _output("Did not wait."),
+            _output("Revised with AdMon's verdict."),
+        ]
+
+    report, messages, auditor, _, _ = _audit_with_admon(make_repo, monkeypatch, tmp_path, steps)
+    assert report.summary == "Revised with AdMon's verdict."
+    waiting = next(
+        m for m in messages if m.sender == "auditor" and m.kind == "note" and m.id != "m1"
+    )
+    assert waiting.body == "Waiting for the replies to m2"
+    # The revision run continues the first one, with the verdict as data
+    revision = json.dumps(auditor.inputs[3])
+    assert "came after you finished" in revision
+    assert "rewarded unit, not an interstitial" in revision
+    assert "Did not wait." in revision

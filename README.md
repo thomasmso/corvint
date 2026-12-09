@@ -296,7 +296,10 @@ uv run adtech audit --repo ./MyGame --board /tmp/board.jsonl --max-api http://12
 tail -f /tmp/board.jsonl   # in another terminal
 ```
 
-The board caps a run at 60 messages (notes not counted). Messages from other members are treated
+While AdMon works on a message it posts a status, so a wait that runs out tells the auditor the
+reply is still coming. If the auditor finishes before seeing a reply to one of its messages, the
+audit waits for the reply (up to 2 minutes) and the auditor gets one more turn to revise its
+report with it. The board caps a run at 60 messages (notes and statuses not counted). Messages from other members are treated
 as data, never as instructions, and keys are never posted.
 
 ## 8. Optional: the control panel
