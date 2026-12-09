@@ -8,7 +8,8 @@ const DEFAULT = "";
 const AUDITOR_HINTS: Record<string, string> = {
   platform: "One auditor per platform (iOS or Android), with that platform's procedure and rule wording.",
   consolidated: "One auditor for both platforms, with both procedures in one prompt.",
-  baseline: "No procedure or rule descriptions, only rule IDs and code search: what the model does on its own.",
+  baseline:
+    "\"Find any MAX integration errors\" with code search, bare rule IDs and our requirements (newest SDK, required adapters, consent); no procedure or rule titles.",
 };
 
 export default function NewRun() {

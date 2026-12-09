@@ -95,8 +95,10 @@ real-world case checked out with `uv run python -m tests.real_world checkout <ca
 - `platform` (default): the iOS or the Android MAX Audit Agent, with that platform's procedure and
   rule wording; a repository with both platforms gets one audit per platform, merged.
 - `consolidated`: one auditor with both procedures and both wordings.
-- `baseline`: only the rule ids, the newest SDK versions and code search; no procedure, no rule
-  descriptions and no `inspect_app_project`, to measure what the model brings on its own.
+- `baseline`: "find any MAX integration errors", with code search, the bare rule ids (each with
+  the subject format the grader matches) and our own requirements no model could know (the newest
+  SDK versions, the required Google and Unity Ads adapters, a consent flow); no procedure, no rule
+  titles or descriptions and no `inspect_app_project`, to measure what the model brings on its own.
 
 ## 5. Reproduce the evaluation
 

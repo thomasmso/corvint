@@ -4,8 +4,10 @@ MAX Audit Agents: read-only auditors of AppLovin MAX integrations, built for one
 - `platform`: one auditor per platform (the iOS or the Android MAX Audit Agent), with that
   platform's procedure and rule wording.
 - `consolidated`: one auditor for both platforms, with both procedures and both wordings.
-- `baseline`: no procedure and no rule descriptions, only the rule ids and code search, to measure
-  what the model brings on its own.
+- `baseline`: "find any MAX integration errors" with code search, the bare rule ids (each with
+  the subject format the grader matches, no title or description) and our own requirements
+  (newest SDK versions, required adapters, consent flow), no procedure, to measure what the model
+  brings on its own.
 """
 
 from __future__ import annotations
@@ -16,7 +18,13 @@ from agents import Agent, ModelSettings
 from agents.models.default_models import get_default_model_settings
 
 from adtech_agents.reference_data import ReferenceData
-from adtech_agents.rules import PLATFORMS, Platform, render_rule_catalog, render_rule_ids
+from adtech_agents.rules import (
+    PLATFORMS,
+    Platform,
+    render_rule_catalog,
+    render_rule_ids,
+    render_rule_policies,
+)
 from adtech_agents.schemas import AgentOutput
 from adtech_agents.tools.code_search import read_file_lines_tool, search_code_tool
 from adtech_agents.tools.common import AuditContext
@@ -140,9 +148,12 @@ _SUMMARY_STEP = "6. Return a 2-4 sentence factual summary and the findings."
 
 _BASELINE_PROCEDURE = """\
 ## Procedure
-Explore the repository with search_code (globs such as "*.swift", "*.m", "*.java", "*.kt",
-"Podfile", "*.gradle" or "AndroidManifest.xml") and read_file_lines, then return a 2-4 sentence
-factual summary and the findings."""
+Find any AppLovin MAX integration errors in this repository, using search_code and
+read_file_lines, then return a 2-4 sentence factual summary and the findings."""
+
+_BASELINE_VERSIONS = """\
+3. Never state SDK or adapter versions from memory; the newest SDK releases, fetched by our code,
+   are under Requirements."""
 
 
 def build_audit_agent(
@@ -211,14 +222,13 @@ def _consolidated_instructions() -> str:
 
 
 def _baseline_instructions(reference: ReferenceData) -> str:
-    versions = (
-        "3. Never state SDK or adapter versions from memory. The newest published releases, "
-        "fetched\n   by our code: AppLovinSDK (iOS, CocoaPods) "
-        f"{reference.latest_sdk_version}; com.applovin:applovin-sdk\n"
-        f"   (Android, Gradle) {reference.latest_android_sdk_version}."
+    policies = render_rule_policies(
+        reference.latest_sdk_version, reference.latest_android_sdk_version
     )
     return (
         "You are a read-only auditor of AppLovin MAX SDK integrations in iOS and Android apps.\n\n"
-        f"{_ground_rules('all', versions, 'ids below')}\n\n{_BASELINE_PROCEDURE}\n\n"
-        f"## Rule ids\n{render_rule_ids(PLATFORMS)}\n"
+        f"{_ground_rules('all', _BASELINE_VERSIONS, 'ids below')}\n\n{_BASELINE_PROCEDURE}\n\n"
+        "## Requirements\nThis product's own requirements, beyond MAX's documentation:\n"
+        f"{policies}\n\n"
+        f"## Rule ids\n{render_rule_ids(PLATFORMS, titles=False)}\n"
     )

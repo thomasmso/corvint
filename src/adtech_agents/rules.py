@@ -57,10 +57,15 @@ class Rule:
     severity: Severity
     title: str
     """
-    A few words, for the baseline auditor, which gets no rule descriptions.
+    A few words, for agents given rule ids without descriptions (the Harbor task instruction).
     """
     ios: RuleText | None
     android: RuleText | None
+    policy: str | None = None
+    """
+    Our product's requirement behind the rule, which no model could know, for auditors given no
+    rule descriptions; `{ios_sdk}` and `{android_sdk}` are the newest SDK versions.
+    """
 
     def text(self, platform: Platform) -> RuleText | None:
         return self.ios if platform == "ios" else self.android
@@ -109,6 +114,10 @@ RULES: tuple[Rule, ...] = (
             "declared through a variable) is older than latest_sdk_version.",
             "allows_latest_version is true or null. Never judge versions yourself.",
             "'applovin-sdk'",
+        ),
+        policy=(
+            "the AppLovin SDK must allow the newest release: AppLovinSDK {ios_sdk} (iOS, "
+            "CocoaPods), com.applovin:applovin-sdk {android_sdk} (Android, Gradle)."
         ),
     ),
     Rule(
@@ -379,6 +388,7 @@ RULES: tuple[Rule, ...] = (
             "Both adapters are declared. Never claim revenue impact.",
             "'Google' or 'UnityAds'",
         ),
+        policy="every app needs the Google AdMob and the Unity Ads mediation adapters.",
     ),
     # --- Privacy ---
     Rule(
@@ -404,6 +414,7 @@ RULES: tuple[Rule, ...] = (
             "A flow is present. Do not give legal opinions.",
             "'consent flow'",
         ),
+        policy="every app needs a consent flow, whichever regions it ships in.",
     ),
     # --- Anything else ---
     Rule("MAX-OTHER", "low", "Other MAX defect", _OTHER, _OTHER),
@@ -440,9 +451,21 @@ def render_rule_catalog(platforms: tuple[Platform, ...]) -> str:
     return "\n".join(entries)
 
 
-def render_rule_ids(platforms: tuple[Platform, ...]) -> str:
+def render_rule_policies(ios_sdk: str, android_sdk: str) -> str:
     """
-    Each rule id with its title and subject format, without saying when to report it.
+    Each rule's policy, for auditors given no rule descriptions.
+    """
+    return "\n".join(
+        f"- {rule.rule_id}: {rule.policy.format(ios_sdk=ios_sdk, android_sdk=android_sdk)}"
+        for rule in RULES
+        if rule.policy is not None
+    )
+
+
+def render_rule_ids(platforms: tuple[Platform, ...], *, titles: bool = True) -> str:
+    """
+    Each rule id with its subject format (which the grader matches) and, with `titles`, its
+    title; never when to report it.
     """
     lines = []
     for rule in RULES:
@@ -456,7 +479,8 @@ def render_rule_ids(platforms: tuple[Platform, ...]) -> str:
         else:
             subject = " or ".join(f"{s} ({PLATFORM_NAMES[p]})" for p, s in subjects.items())
         only = f", {PLATFORM_NAMES[texts[0][0]]} only" if len(texts) < len(platforms) else ""
-        lines.append(f"- {rule.rule_id}: {rule.title}{only}. subject: {subject}")
+        title = f"{rule.title}{only}. " if titles else (f"{only[2:]}. " if only else "")
+        lines.append(f"- {rule.rule_id}: {title}subject: {subject}")
     return "\n".join(lines)
 
 

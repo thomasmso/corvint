@@ -65,14 +65,20 @@ def test_consolidated_auditor_has_both_platforms() -> None:
     assert "AndroidManifest.xml" in _tools(agent)["inspect_app_project"]
 
 
-def test_baseline_gets_rule_ids_and_versions_but_no_procedure() -> None:
+def test_baseline_gets_bare_rule_ids_and_our_requirements_but_no_procedure() -> None:
     agent = build_audit_agent("baseline", ("ios",), SNAPSHOT)
     instructions = _instructions(agent)
+    assert "Find any AppLovin MAX integration errors" in instructions
     for rule in RULES:
         assert f"- {rule.rule_id}: " in instructions
-    assert SNAPSHOT.latest_sdk_version in instructions
-    assert SNAPSHOT.latest_android_sdk_version in instructions
-    for text in ["Report when", "inspect_app_project", "didHide", "onAdHidden"]:
+        assert rule.title not in instructions
+    requirements = instructions.split("## Requirements", 1)[1].split("## Rule ids", 1)[0]
+    assert SNAPSHOT.latest_sdk_version in requirements
+    assert SNAPSHOT.latest_android_sdk_version in requirements
+    for text in ["- MAX-NETWORK-MISSING: ", "Unity Ads", "- MAX-CMP-MISSING: "]:
+        assert text in requirements
+    hints = ["Report when", "inspect_app_project", "didHide", "onAdHidden", "*.gradle", "*.swift"]
+    for text in hints:
         assert text not in instructions
     assert set(_tools(agent)) == {"search_code", "read_file_lines"}
     assert agent.model_settings.tool_choice is None
