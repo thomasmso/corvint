@@ -118,12 +118,36 @@ export interface TrialRow {
   duration_s: number | null;
 }
 
+export type SuiteName = "real-world" | "fixtures" | "admon";
+
+export interface SuiteSettings {
+  suite: SuiteName;
+  oracle: boolean;
+  auditor: string;
+  model: string | null;
+  case_ids: string[];
+  concurrency: number;
+  attempts: number;
+}
+
+export interface SuiteRecord {
+  id: string;
+  settings: SuiteSettings;
+  status: RunStatus;
+  step: string;
+  started_at: string;
+  finished_at: string | null;
+  error: string | null;
+  tasks: number | null;
+}
+
 export interface JobDetail {
   summary: RunSummary;
   suite: string;
   agent: string;
   auditor: string | null;
   trials: TrialRow[];
+  launch: SuiteRecord | null;
 }
 
 export interface CaseOption {
@@ -133,10 +157,12 @@ export interface CaseOption {
 
 export interface Options {
   cases: CaseOption[];
+  suites: Record<SuiteName, string[]>;
   models: string[];
   default_model: string;
   admon_model: string;
   cost_per_audit: Record<string, number>;
+  cost_per_question: Record<string, number>;
   auditors: string[];
 }
 
@@ -162,6 +188,7 @@ export const api = {
   job: (name: string) => request<JobDetail>(`/api/jobs/${encodeURIComponent(name)}`),
   options: () => request<Options>("/api/options"),
   start: (settings: RunSettings) => request<RunRecord>("/api/runs", post(settings)),
+  startSuite: (settings: SuiteSettings) => request<SuiteRecord>("/api/suites", post(settings)),
   stop: (id: string) => request<{ stopping: boolean }>(`/api/runs/${encodeURIComponent(id)}/stop`, post()),
   events: (id: string) => new EventSource(`/api/runs/${encodeURIComponent(id)}/events`),
 };

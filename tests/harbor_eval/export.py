@@ -52,6 +52,17 @@ ADMON_SCORING_MODULES = ("rules.py", "schemas.py", "admon_scoring.py")
 FILLED = ("task.toml", "instruction.md", "environment/Dockerfile")
 
 
+def suite_case_ids(suite: Suite) -> list[str]:
+    """
+    The scored cases of a suite, without checking any out.
+    """
+    if suite == "admon":
+        return [case.case.case_id for case in ADMON_CASES]
+    if suite == "fixtures":
+        return [case.case_id for case in load_cases(FIXTURE_SUITE)]
+    return [case.case_id for case in CASES if case.expected_findings is not None]
+
+
 def export_suite(suite: Suite, out: Path, case_ids: list[str] | None = None) -> list[Path]:
     """
     Write one task per scored case of the suite (or only `case_ids`) under `out`.

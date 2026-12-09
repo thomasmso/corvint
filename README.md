@@ -308,9 +308,11 @@ as data, never as instructions, and keys are never posted.
 
 A page in your browser for the runs on this machine: Harbor jobs from `jobs/` (reward, cost, what
 was missed per case, two jobs side by side) and end-to-end runs, where the auditor and AdMon talk
-on the message board, followed live. It also starts end-to-end runs on a case or a local project;
-a run calls the model, so the page shows an estimate and asks to confirm first. Needs
-[Node.js](https://nodejs.org) to build the page once:
+on the message board, followed live. It also starts end-to-end runs on a case or a local project,
+and eval suites (real-world, fixtures or admon, whole or chosen cases, Corvint or the oracle):
+it exports the tasks and runs Harbor as in section 5, and the job's page fills in as trials
+finish. Runs and suites call the model, so the page shows an estimate and asks to confirm first.
+Suites need Docker running. Needs [Node.js](https://nodejs.org) to build the page once:
 
 ```bash
 cd panel && npm install && npm run build && cd ..

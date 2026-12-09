@@ -8,6 +8,14 @@ Starts and stops the panel's end-to-end runs. Each run is a thread that runs fix
 3. `adtech audit` (stdout to `report.json`, stderr to `audit.log`);
 4. `python -m tests.real_world score` the report (case runs only).
 
+An eval suite is a thread too:
+
+1. `docker info`, since Harbor runs every trial in a container;
+2. `python -m tests.harbor_eval export` the suite (or the chosen cases) into a temporary
+   directory named after the suite;
+3. `harbor run` on it as a job named like the run, into `HARBOR_JOBS_DIR` (output to
+   `harbor.log`); the panel reads the job's files as they are written.
+
 The case commands live in `tests/`, so the panel runs from the repository root.
 """
 
@@ -16,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -33,7 +42,15 @@ from agents.models import get_default_model
 from pydantic import ValidationError
 
 from adtech_agents.config import Config
-from adtech_agents.panel.runs import RunRecord, RunSettings, run_folder, save_run
+from adtech_agents.panel.runs import (
+    RunRecord,
+    RunSettings,
+    SuiteRecord,
+    SuiteSettings,
+    run_folder,
+    save_run,
+    save_suite,
+)
 from adtech_agents.schemas import AuditReport
 from adtech_agents.scoring import CaseScore
 from adtech_agents.usage import cost_usd, usage_by_model
@@ -45,14 +62,30 @@ class RunFailed(Exception):
     pass
 
 
+HARBOR_AGENTS = {
+    "real-world": "tests.harbor_eval.agent:CorvintAgent",
+    "fixtures": "tests.harbor_eval.agent:CorvintAgent",
+    "admon": "tests.harbor_eval.agent:AdMonAgent",
+}
+DOCKER_CHECK_SECONDS = 20
+
+
 class Launcher:
-    def __init__(self, config: Config, python: Sequence[str] = (sys.executable,)) -> None:
+    def __init__(
+        self,
+        config: Config,
+        python: Sequence[str] = (sys.executable,),
+        harbor: Sequence[str] = (str(Path(sys.executable).with_name("harbor")),),
+        docker: Sequence[str] = ("docker",),
+    ) -> None:
         self.config = config
         self.runs_dir = config.PANEL_RUNS_DIR
         self.python = list(python)
         """
-        The command that starts Python for every step (tests pass a stand-in).
+        The commands that start Python, Harbor and Docker (tests pass stand-ins).
         """
+        self.harbor = list(harbor)
+        self.docker = list(docker)
         self._lock = threading.Lock()
         self._processes: dict[str, subprocess.Popen[bytes]] = {}
         self._stopping: set[str] = set()
@@ -75,6 +108,23 @@ class Launcher:
         record = RunRecord(id=run_id, settings=settings, started_at=now)
         save_run(self.runs_dir, record)
         threading.Thread(target=self._execute, args=(record,), daemon=True).start()
+        return record
+
+    def start_suite(self, settings: SuiteSettings) -> SuiteRecord:
+        if not settings.oracle:
+            default = self.config.ADMON_MODEL if settings.suite == "admon" else get_default_model()
+            settings = settings.model_copy(update={"model": settings.model or default})
+        now = datetime.now(UTC)
+        agent = "oracle" if settings.oracle else f"{settings.auditor}-{settings.model}"
+        if settings.suite == "admon" and not settings.oracle:
+            agent = str(settings.model)
+        name = re.sub(r"[^A-Za-z0-9_.-]", "-", f"{settings.suite}-{agent}")
+        run_id = f"{name}-{now:%Y%m%d-%H%M%S}"[-120:].lstrip("-_.")
+        folder = run_folder(self.runs_dir, run_id)
+        folder.mkdir(parents=True, exist_ok=False)
+        record = SuiteRecord(id=run_id, settings=settings, started_at=now)
+        save_suite(self.runs_dir, record)
+        threading.Thread(target=self._execute_suite, args=(record,), daemon=True).start()
         return record
 
     def stop(self, run_id: str) -> bool:
@@ -160,6 +210,110 @@ class Launcher:
                 self._stopping.discard(record.id)
             self._finish(record, folder)
 
+    def _execute_suite(self, record: SuiteRecord) -> None:
+        folder = run_folder(self.runs_dir, record.id)
+        settings = record.settings
+        work = Path(tempfile.mkdtemp(prefix="corvint-suite-"))
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [".", env.get("PYTHONPATH")]))
+        try:
+            if not settings.oracle and not env.get("OPENAI_API_KEY"):
+                raise RunFailed("OPENAI_API_KEY is not set (in .env where the panel runs).")
+            if not Path(self.harbor[0]).exists() and not shutil.which(self.harbor[0]):
+                raise RunFailed(
+                    "Harbor is not installed: start the panel with "
+                    "uv run --group harbor adtech panel"
+                )
+            self._suite_step(record, "Checking Docker")
+            self._check_docker()
+            self._suite_step(record, "Exporting the tasks")
+            # Harbor names the job's suite after this directory
+            tasks = work / settings.suite
+            export = ["export", "--suite", settings.suite, "--out", str(tasks)]
+            for case_id in settings.case_ids:
+                export += ["--case", case_id]
+            code = self._tracked(
+                record.id,
+                self._command("tests.harbor_eval", *export),
+                folder / "setup.log",
+                env,
+                self.config.PANEL_EXPORT_TIMEOUT_SECONDS,
+            )
+            if code != 0 and record.id not in self._stopping:
+                raise RunFailed(_last_error(folder / "setup.log") or "Exporting the tasks failed")
+            if record.id not in self._stopping:
+                record.tasks = sum(1 for path in tasks.iterdir() if path.is_dir())
+                self._suite_step(record, "Running in Harbor")
+                command = self._harbor_command(record, tasks)
+                code = self._tracked(record.id, command, folder / "harbor.log", env)
+            if record.id in self._stopping:
+                record.status = "stopped"
+            elif code != 0:
+                raise RunFailed(_last_error(folder / "harbor.log") or f"Harbor exited with {code}")
+            else:
+                record.status = "finished"
+        except (RunFailed, OSError, subprocess.SubprocessError) as exc:
+            record.status = "stopped" if record.id in self._stopping else "error"
+            record.error = str(exc)[:MAX_ERROR_CHARS]
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+            with self._lock:
+                self._processes.pop(record.id, None)
+                self._stopping.discard(record.id)
+            record.step = "Done"
+            record.finished_at = datetime.now(UTC)
+            save_suite(self.runs_dir, record)
+            logging.info(f"Suite {record.id}: {record.status}")
+
+    def _harbor_command(self, record: SuiteRecord, tasks: Path) -> list[str]:
+        settings = record.settings
+        command = [*self.harbor, "run", "-p", str(tasks), "--job-name", record.id]
+        command += ["-o", str(self.config.HARBOR_JOBS_DIR.resolve()), "-y"]
+        command += ["-n", str(settings.concurrency), "-k", str(settings.attempts)]
+        if settings.oracle:
+            return [*command, "-a", "oracle"]
+        command += ["-a", HARBOR_AGENTS[settings.suite], "-m", f"openai/{settings.model}"]
+        if settings.suite != "admon":
+            command += ["--ak", f"auditor={settings.auditor}"]
+        return command
+
+    def _check_docker(self) -> None:
+        try:
+            result = subprocess.run(
+                [*self.docker, "info"], capture_output=True, timeout=DOCKER_CHECK_SECONDS
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RunFailed("Docker is not available; Harbor needs it running.") from exc
+        if result.returncode != 0:
+            raise RunFailed("Docker is not running; start it, then try again.")
+
+    def _tracked(
+        self,
+        run_id: str,
+        command: list[str],
+        log_path: Path,
+        env: dict[str, str],
+        timeout: float | None = None,
+    ) -> int:
+        """
+        Run `command` (output appended to `log_path`) as the step `stop(run_id)` ends.
+        """
+        with log_path.open("ab") as log:
+            process = subprocess.Popen(
+                command, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True
+            )
+            with self._lock:
+                self._processes[run_id] = process
+            try:
+                return process.wait(timeout)
+            except subprocess.TimeoutExpired:
+                _kill(process)
+                raise RunFailed(f"{' '.join(command[:4])} took over {timeout:.0f} s") from None
+
+    def _suite_step(self, record: SuiteRecord, step: str) -> None:
+        record.step = step
+        save_suite(self.runs_dir, record)
+
     def _audit(
         self, record: RunRecord, command: list[str], folder: Path, env: dict[str, str]
     ) -> int:
@@ -177,13 +331,13 @@ class Launcher:
     def _command(self, module: str, *args: str) -> list[str]:
         return [*self.python, "-m", module, *args]
 
-    def _setup(self, command: list[str], folder: Path) -> str:
+    def _setup(self, command: list[str], folder: Path, timeout: float | None = None) -> str:
         with (folder / "setup.log").open("ab") as log:
             result = subprocess.run(
                 command,
                 stdout=subprocess.PIPE,
                 stderr=log,
-                timeout=self.config.PANEL_SETUP_TIMEOUT_SECONDS,
+                timeout=timeout or self.config.PANEL_SETUP_TIMEOUT_SECONDS,
             )
         if result.returncode != 0:
             raise RunFailed(_last_error(folder / "setup.log") or f"{' '.join(command[-4:])} failed")

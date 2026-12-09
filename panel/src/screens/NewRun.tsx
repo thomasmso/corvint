@@ -4,13 +4,30 @@ import { go } from "../App";
 import { Callout, Loading, Stat } from "../components";
 import { money } from "../format";
 
-const DEFAULT = "";
-const AUDITOR_HINTS: Record<string, string> = {
+export const DEFAULT = "";
+export const AUDITOR_HINTS: Record<string, string> = {
   platform: "One auditor per platform (iOS or Android), with that platform's procedure and rule wording.",
   consolidated: "One auditor for both platforms, with both procedures in one prompt.",
   baseline:
     "\"Find any MAX integration errors\" with code search, bare rule IDs and our requirements (newest SDK, required adapters, consent); no procedure or rule titles.",
 };
+
+/** The two kinds of new run, as tabs above either form. */
+export function NewTabs({ current }: { current: "e2e" | "suite" }) {
+  return (
+    <div className="row">
+      <h2>New</h2>
+      <nav className="nav">
+        <a href="#/new" className={current === "e2e" ? "active" : ""}>
+          End-to-end run
+        </a>
+        <a href="#/new/suite" className={current === "suite" ? "active" : ""}>
+          Eval suite
+        </a>
+      </nav>
+    </div>
+  );
+}
 
 export default function NewRun() {
   const [options, setOptions] = useState<Options | null>(null);
@@ -75,12 +92,7 @@ export default function NewRun() {
   return (
     <div className="grid-detail">
       <div className="stack" style={{ gap: 16, maxWidth: 640 }}>
-        <div className="row">
-          <h2>New end-to-end run</h2>
-          <span className="pill" title="Starting Harbor suites from the panel comes next">
-            eval suites: next step
-          </span>
-        </div>
+        <NewTabs current="e2e" />
         <div className="row">
           <label className="check">
             <input type="radio" checked={source === "case"} onChange={() => setSource("case")} /> Real-world case

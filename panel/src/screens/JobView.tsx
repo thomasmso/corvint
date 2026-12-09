@@ -4,17 +4,25 @@ import { Callout, counted, Loading, rewardTone, Stat, StatusPill } from "../comp
 import { decimal, duration, money, percent, shortCase, when } from "../format";
 import { byCase } from "../jobs";
 
+const POLL_MS = 3000;
+
 export default function JobView({ name }: { name: string }) {
   const [job, setJob] = useState<JobDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
 
+  const running = job?.summary.status === "running";
   useEffect(() => {
-    api.job(name).then(setJob, (e: Error) => setError(e.message));
-  }, [name]);
+    const load = () => api.job(name).then(setJob, (e: Error) => setError(e.message));
+    load();
+    if (!running) return;
+    const timer = window.setInterval(load, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [name, running]);
 
   if (!job) return <Loading error={error} />;
-  const { summary } = job;
+  const { summary, launch } = job;
+  const total = summary.trials;
   const cases = byCase(job.trials).sort((a, b) => (a.reward ?? 0) - (b.reward ?? 0));
   const missed = cases.reduce((n, c) => n + c.missed.length, 0);
   const extra = cases.flatMap((c) => c.falsePositives);
@@ -29,8 +37,27 @@ export default function JobView({ name }: { name: string }) {
         </h2>
         <StatusPill status={summary.status} />
         <span className="spacer" />
+        {launch && running && (
+          <button className="danger" onClick={() => api.stop(name).catch((e: Error) => setError(e.message))}>
+            Stop
+          </button>
+        )}
         <span className="small muted mono">jobs/{name}</span>
       </div>
+      {error && <p className="tone-bad">{error}</p>}
+      {launch && running && (
+        <div className="small muted row">
+          <span className="dot pulse" style={{ color: "var(--accent)" }} />
+          {launch.step}… {job.trials.length}
+          {total ? ` of ${total}` : ""} trials done
+        </div>
+      )}
+      {launch?.status === "error" && <Callout tone="bad" title="The suite failed">{launch.error}</Callout>}
+      {launch?.status === "stopped" && (
+        <Callout tone="warn" title="Stopped">
+          Trials that finished before the stop are below.
+        </Callout>
+      )}
       <div className="stats">
         <Stat value={percent(summary.passed)} label="Trials passed" />
         <Stat value={decimal(summary.reward)} label="Mean reward" />

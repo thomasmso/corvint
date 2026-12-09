@@ -21,9 +21,12 @@ from adtech_agents.panel.launcher import Launcher
 from adtech_agents.panel.runs import (
     RunRecord,
     RunSettings,
+    SuiteRecord,
+    SuiteSettings,
     job_detail,
     list_runs,
     load_run,
+    load_suite,
     mark_interrupted,
     save_run,
 )
@@ -242,6 +245,10 @@ FAKE_PYTHON = textwrap.dedent(
         open(arg("--out"), "w").write("{}")
     elif module == "tests.real_world" and command == "score":
         print(json.dumps({"case_id": args[0], "tp": 1, "fp": 0, "fn": 0}))
+    elif module == "tests.harbor_eval" and command == "export":
+        cases = [a for i, a in enumerate(args) if i and args[i - 1] == "--case"] or ["c1", "c2"]
+        for case in cases:
+            os.makedirs(os.path.join(arg("--out"), case))
     elif module == "adtech_agents" and command == "max-api":
         server = socket.socket()
         server.bind(("127.0.0.1", int(arg("--port"))))
@@ -263,15 +270,56 @@ FAKE_PYTHON = textwrap.dedent(
 )
 
 
+FAKE_HARBOR = textwrap.dedent(
+    """
+    import json, os, sys, time
+    args = sys.argv[2:]
+    def arg(name):
+        return args[args.index(name) + 1]
+    open(os.environ["FAKE_HARBOR_ARGS"], "w").write(json.dumps(args))
+    job = os.path.join(arg("-o"), arg("--job-name"))
+    os.makedirs(job)
+    open(os.path.join(job, "config.json"), "w").write(json.dumps({
+        "agents": [{"name": arg("-a"), "model_name": None, "kwargs": {}}],
+        "datasets": [{"path": arg("-p")}],
+    }))
+    stats = {"n_running_trials": 2, "evals": {}}
+    result = {"started_at": "2026-12-08T10:00:00", "n_total_trials": 2, "stats": stats}
+    open(os.path.join(job, "result.json"), "w").write(json.dumps(result))
+    if os.environ.get("FAKE_AUDIT") == "hang":
+        time.sleep(60)
+    """
+)
+
+
 def _launcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str = "ok") -> Launcher:
     fake = tmp_path / "fake_python.py"
     fake.write_text(FAKE_PYTHON)
+    harbor = tmp_path / "fake_harbor.py"
+    harbor.write_text(FAKE_HARBOR)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("FAKE_AUDIT", mode)
     monkeypatch.setenv("FAKE_KEY_FILE", str(tmp_path / "max_api_key.txt"))
-    config = replace(Config(), PANEL_RUNS_DIR=tmp_path / "runs")
+    monkeypatch.setenv("FAKE_HARBOR_ARGS", str(tmp_path / "harbor_args.json"))
+    config = replace(Config(), PANEL_RUNS_DIR=tmp_path / "runs", HARBOR_JOBS_DIR=tmp_path / "jobs")
     config.PANEL_RUNS_DIR.mkdir()
-    return Launcher(config, python=[sys.executable, str(fake)])
+    docker_exit = "1" if mode == "no-docker" else "0"
+    return Launcher(
+        config,
+        python=[sys.executable, str(fake)],
+        harbor=[sys.executable, str(harbor)],
+        docker=[sys.executable, "-c", f"raise SystemExit({docker_exit})"],
+    )
+
+
+def _wait_for_suite(launcher: Launcher, run_id: str) -> SuiteRecord:
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        record = load_suite(launcher.runs_dir, run_id)
+        if record is not None and record.finished_at is not None:
+            return record
+        time.sleep(0.1)
+    raise AssertionError("the suite did not finish")
 
 
 def _wait_until_done(launcher: Launcher, run_id: str) -> RunRecord:
@@ -327,3 +375,99 @@ def test_launcher_needs_the_openai_key(tmp_path: Path, monkeypatch: pytest.Monke
     record = _wait_until_done(launcher, started.id)
     assert record.status == "error"
     assert record.error is not None and "OPENAI_API_KEY" in record.error
+
+
+def test_launcher_runs_a_suite_as_a_harbor_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = _launcher(tmp_path, monkeypatch)
+    settings = SuiteSettings(suite="real-world", auditor="baseline", case_ids=["a", "b", "c"])
+    started = launcher.start_suite(settings.model_copy(update={"concurrency": 2}))
+    model = get_default_model()
+    assert started.settings.model == model
+    assert started.id.startswith(f"real-world-baseline-{model}-")
+
+    record = _wait_for_suite(launcher, started.id)
+    assert (record.status, record.error, record.tasks) == ("finished", None, 3)
+    args = json.loads((tmp_path / "harbor_args.json").read_text())
+    pairs = {(args[i], args[i + 1]) for i in range(len(args) - 1)}
+    assert {
+        ("-a", "tests.harbor_eval.agent:CorvintAgent"),
+        ("--ak", "auditor=baseline"),
+        ("-m", f"openai/{model}"),
+        ("--job-name", started.id),
+        ("-n", "2"),
+        ("-k", "1"),
+    } <= pairs
+    # The exported tasks are named after the suite, so Harbor's job is too
+    assert Path(dict(pairs)["-p"]).name == "real-world"
+    assert not Path(dict(pairs)["-p"]).exists()
+    detail = job_detail(launcher.config.HARBOR_JOBS_DIR, started.id, runs_dir=launcher.runs_dir)
+    assert detail is not None and detail.launch is not None
+    assert (detail.suite, detail.summary.status) == ("real-world", "finished")
+
+
+def test_suite_commands_for_the_oracle_and_admon(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = _launcher(tmp_path, monkeypatch)
+    now = datetime.now(UTC)
+    tasks = tmp_path / "admon"
+    oracle = SuiteRecord(id="o", settings=SuiteSettings(suite="admon", oracle=True), started_at=now)
+    admon = SuiteRecord(
+        id="a", settings=SuiteSettings(suite="admon", model="gpt-5-nano"), started_at=now
+    )
+    oracle_command = launcher._harbor_command(oracle, tasks)
+    admon_command = launcher._harbor_command(admon, tasks)
+    assert oracle_command[-2:] == ["-a", "oracle"]
+    assert "-m" not in oracle_command and "--ak" not in oracle_command
+    assert admon_command[-4:] == [
+        "-a",
+        "tests.harbor_eval.agent:AdMonAgent",
+        "-m",
+        "openai/gpt-5-nano",
+    ]
+
+
+def test_a_suite_needs_docker_and_shows_before_harbor_writes_its_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = _launcher(tmp_path, monkeypatch, "no-docker")
+    started = launcher.start_suite(SuiteSettings(suite="fixtures", oracle=True))
+    record = _wait_for_suite(launcher, started.id)
+    assert record.status == "error"
+    assert record.error is not None and "Docker is not running" in record.error
+    [row] = list_runs(launcher.runs_dir, launcher.config.HARBOR_JOBS_DIR)
+    assert (row.id, row.kind, row.status, row.models) == (started.id, "eval", "error", ["oracle"])
+    detail = job_detail(launcher.config.HARBOR_JOBS_DIR, started.id, runs_dir=launcher.runs_dir)
+    assert detail is not None and detail.trials == [] and detail.launch is not None
+
+
+def test_launcher_stops_a_suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launcher = _launcher(tmp_path, monkeypatch, "hang")
+    started = launcher.start_suite(SuiteSettings(suite="admon"))
+    jobs = launcher.config.HARBOR_JOBS_DIR
+    deadline = time.monotonic() + 20
+    while not (jobs / started.id / "result.json").is_file():
+        assert time.monotonic() < deadline, "Harbor never started"
+        time.sleep(0.1)
+    assert launcher.stop(started.id)
+    assert _wait_for_suite(launcher, started.id).status == "stopped"
+    # Harbor's own totals still say running; the launch knows it was stopped
+    [row] = list_runs(launcher.runs_dir, jobs)
+    assert (row.id, row.status) == (started.id, "stopped")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"suite": "everything"},
+        {"suite": "admon", "case_ids": ["../x"]},
+        {"suite": "admon", "model": "gpt; rm -rf /"},
+        {"suite": "admon", "concurrency": 100},
+        {"suite": "admon", "harbor_args": ["--debug"]},
+    ],
+)
+def test_suite_settings_refuse(fields: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        SuiteSettings.model_validate(fields)

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import Compare from "./screens/Compare";
 import JobView from "./screens/JobView";
 import NewRun from "./screens/NewRun";
+import NewSuite from "./screens/NewSuite";
 import RunView from "./screens/RunView";
 import Runs from "./screens/Runs";
 
@@ -36,7 +37,7 @@ export default function App() {
       page = <Compare key={`${a}/${b}`} a={a} b={b} />;
       break;
     case "new":
-      page = <NewRun />;
+      page = a === "suite" ? <NewSuite /> : <NewRun />;
       break;
     default:
       page = <Runs />;

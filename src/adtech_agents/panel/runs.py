@@ -4,7 +4,9 @@ Harbor's eval jobs (`HARBOR_JOBS_DIR`), read from the files they leave behind, s
 restarted at any time.
 
 A run folder holds `run.json` (`RunRecord`), and as the run goes `board.jsonl`, `audit.log`
-(the auditor's stderr), `report.json` (its stdout), `setup.log` and `max_api.log`.
+(the auditor's stderr), `report.json` (its stdout), `setup.log` and `max_api.log`. A suite started
+from the panel has `suite.json` (`SuiteRecord`), `setup.log` and `harbor.log` instead; its
+results are Harbor's job of the same name.
 """
 
 from __future__ import annotations
@@ -72,6 +74,64 @@ class RunSettings(BaseModel):
         return self
 
 
+SuiteName = Literal["real-world", "fixtures", "admon"]
+SUITE_NAMES: tuple[SuiteName, ...] = ("real-world", "fixtures", "admon")
+MAX_SUITE_CASES = 200
+
+
+class SuiteSettings(BaseModel):
+    """
+    What the New run form sends for an eval suite: one Harbor job.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    suite: SuiteName
+    oracle: bool = False
+    """
+    Harbor's oracle agent (the expected answers, no model calls) instead of Corvint.
+    """
+    auditor: AuditorMode = "platform"
+    """
+    For the real-world and fixtures suites.
+    """
+    model: str | None = None
+    """
+    The auditor's model, or AdMon's for the admon suite. `None`: the default.
+    """
+    case_ids: list[str] = Field(default_factory=list, max_length=MAX_SUITE_CASES)
+    """
+    Only these cases; empty: the whole suite.
+    """
+    concurrency: int = Field(default=4, ge=1, le=16)
+    attempts: int = Field(default=1, ge=1, le=5)
+
+    @model_validator(mode="after")
+    def _check(self) -> SuiteSettings:
+        for case_id in self.case_ids:
+            if not NAME.fullmatch(case_id):
+                raise ValueError(f"not a case id: {case_id!r}")
+        if self.model is not None and not MODEL.fullmatch(self.model):
+            raise ValueError(f"not a model name: {self.model!r}")
+        return self
+
+
+class SuiteRecord(BaseModel):
+    """
+    A suite started from the panel, kept as `suite.json` in a run folder named like its Harbor
+    job, so the panel can show it before Harbor writes the job and after Harbor is stopped.
+    """
+
+    id: str
+    settings: SuiteSettings
+    status: RunStatus = "running"
+    step: str = "Starting"
+    started_at: datetime
+    finished_at: datetime | None = None
+    error: str | None = None
+    tasks: int | None = None
+
+
 class RunRecord(BaseModel):
     id: str
     settings: RunSettings
@@ -131,6 +191,10 @@ class JobDetail(BaseModel):
     agent: str
     auditor: str | None
     trials: list[TrialRow]
+    launch: SuiteRecord | None = None
+    """
+    Set when the panel started the job.
+    """
 
 
 def run_folder(runs_dir: Path, run_id: str) -> Path:
@@ -155,19 +219,38 @@ def save_run(runs_dir: Path, record: RunRecord) -> None:
     temp.replace(folder / "run.json")
 
 
+def load_suite(runs_dir: Path, run_id: str) -> SuiteRecord | None:
+    try:
+        return SuiteRecord.model_validate_json(
+            (run_folder(runs_dir, run_id) / "suite.json").read_text()
+        )
+    except (KeyError, OSError, ValidationError):
+        return None
+
+
+def save_suite(runs_dir: Path, record: SuiteRecord) -> None:
+    folder = run_folder(runs_dir, record.id)
+    temp = folder / "suite.json.tmp"
+    temp.write_text(record.model_dump_json(indent=2) + "\n")
+    temp.replace(folder / "suite.json")
+
+
 def mark_interrupted(runs_dir: Path) -> None:
     """
-    Runs still `running` when the panel starts lost their process with the last panel.
+    Runs and suites still `running` when the panel starts lost their process with the last panel.
     """
     if not runs_dir.is_dir():
         return
     for folder in runs_dir.iterdir():
-        record = load_run(runs_dir, folder.name)
-        if record is not None and record.status == "running":
-            record.status = "error"
-            record.error = "The panel stopped while this run was going."
-            record.finished_at = record.finished_at or datetime.now(UTC)
-            save_run(runs_dir, record)
+        for record in (load_run(runs_dir, folder.name), load_suite(runs_dir, folder.name)):
+            if record is not None and record.status == "running":
+                record.status = "error"
+                record.error = "The panel stopped while this run was going."
+                record.finished_at = record.finished_at or datetime.now(UTC)
+                if isinstance(record, SuiteRecord):
+                    save_suite(runs_dir, record)
+                else:
+                    save_run(runs_dir, record)
 
 
 def summarize_run(record: RunRecord) -> RunSummary:
@@ -191,6 +274,22 @@ def summarize_run(record: RunRecord) -> RunSummary:
     )
 
 
+def summarize_suite(record: SuiteRecord) -> RunSummary:
+    settings = record.settings
+    auditor_suite = settings.suite != "admon" and not settings.oracle
+    end = record.finished_at
+    return RunSummary(
+        id=record.id,
+        kind="eval",
+        title=settings.suite + (f", {settings.auditor} auditor" if auditor_suite else ""),
+        models=["oracle" if settings.oracle else settings.model or "default"],
+        status=record.status,
+        started_at=record.started_at,
+        duration_s=(end - record.started_at).total_seconds() if end else None,
+        trials=record.tasks * settings.attempts if record.tasks else None,
+    )
+
+
 def list_runs(runs_dir: Path, jobs_dir: Path) -> list[RunSummary]:
     rows: list[RunSummary] = []
     if runs_dir.is_dir():
@@ -198,23 +297,54 @@ def list_runs(runs_dir: Path, jobs_dir: Path) -> list[RunSummary]:
             record = load_run(runs_dir, folder.name)
             if record is not None:
                 rows.append(summarize_run(record))
+            suite = load_suite(runs_dir, folder.name)
+            if suite is not None and not (jobs_dir / suite.id / "result.json").is_file():
+                rows.append(summarize_suite(suite))
     if jobs_dir.is_dir():
         for folder in jobs_dir.iterdir():
             if NAME.fullmatch(folder.name) and (folder / "result.json").is_file():
-                detail = job_detail(jobs_dir, folder.name, with_trials=False)
+                detail = job_detail(jobs_dir, folder.name, with_trials=False, runs_dir=runs_dir)
                 if detail is not None:
                     rows.append(detail.summary)
     epoch = datetime.min.replace(tzinfo=UTC)
     return sorted(rows, key=lambda row: row.started_at or epoch, reverse=True)
 
 
-def job_detail(jobs_dir: Path, name: str, with_trials: bool = True) -> JobDetail | None:
+def job_detail(
+    jobs_dir: Path, name: str, with_trials: bool = True, runs_dir: Path | None = None
+) -> JobDetail | None:
     """
-    A Harbor job: `result.json` for the totals, `config.json` for the agent and suite, and each
-    trial's `result.json` and `verifier/score.json`.
+    A Harbor job, with how the panel launched it if it did (from `runs_dir`). Before Harbor has
+    written the job, only the launch.
     """
     if not NAME.fullmatch(name):
         return None
+    launch = load_suite(runs_dir, name) if runs_dir is not None else None
+    detail = _harbor_job(jobs_dir, name, with_trials)
+    if detail is None:
+        if launch is None:
+            return None
+        settings = launch.settings
+        return JobDetail(
+            summary=summarize_suite(launch),
+            suite=settings.suite,
+            agent="oracle" if settings.oracle else "",
+            auditor=None if settings.oracle or settings.suite == "admon" else settings.auditor,
+            trials=[],
+            launch=launch,
+        )
+    if launch is not None:
+        # Harbor's totals stop updating when it is stopped; the launch knows how it ended
+        detail.summary.status = launch.status
+        detail.launch = launch
+    return detail
+
+
+def _harbor_job(jobs_dir: Path, name: str, with_trials: bool) -> JobDetail | None:
+    """
+    `result.json` for the totals, `config.json` for the agent and suite, and each trial's
+    `result.json` and `verifier/score.json`.
+    """
     folder = jobs_dir / name
     result = _read_json(folder / "result.json")
     config = _read_json(folder / "config.json")

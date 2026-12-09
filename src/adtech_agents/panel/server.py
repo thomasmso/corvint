@@ -6,9 +6,10 @@ The control panel's HTTP server (`adtech panel`): the built page from `PANEL_DIS
     GET  /api/runs/{id}/events   server-sent events as the run goes: `message` (a board message),
                                  `log` (an audit.log line), `status` (the record), `end`
     POST /api/runs               start a run (`RunSettings`)
-    POST /api/runs/{id}/stop     stop a run
-    GET  /api/jobs/{name}        one Harbor job, per trial
-    GET  /api/options            cases, models and cost per audit for the New run form
+    POST /api/suites             start an eval suite as a Harbor job (`SuiteSettings`)
+    POST /api/runs/{id}/stop     stop a run or a suite
+    GET  /api/jobs/{name}        one Harbor job, per trial, with how the panel launched it
+    GET  /api/options            cases, suites, models and costs for the New run form
 
 Local only: it listens on 127.0.0.1 and answers only requests addressed to it there (so another
 site cannot reach it through DNS rebinding). POSTs need the `X-Corvint-Panel` header, which a
@@ -29,12 +30,14 @@ from pathlib import Path
 from typing import Any
 
 from agents.models import get_default_model
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from adtech_agents.config import Config
 from adtech_agents.panel.launcher import Launcher
 from adtech_agents.panel.runs import (
+    SUITE_NAMES,
     RunSettings,
+    SuiteSettings,
     job_detail,
     list_runs,
     load_run,
@@ -57,6 +60,7 @@ class PanelServer(ThreadingHTTPServer):
         self.config = config
         self.launcher = launcher
         self._cases: list[dict[str, Any]] | None = None
+        self._suites: dict[str, list[str]] | None = None
         self._cases_lock = threading.Lock()
         super().__init__((config.PANEL_HOST, port), PanelHandler)
         self.allowed_hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
@@ -72,17 +76,32 @@ class PanelServer(ThreadingHTTPServer):
         """
         with self._cases_lock:
             if self._cases is None:
-                try:
-                    result = subprocess.run(
-                        [*self.launcher.python, "-m", "tests.real_world", "list", "--json"],
-                        capture_output=True,
-                        timeout=60,
-                    )
-                    listed = json.loads(result.stdout) if result.returncode == 0 else []
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    listed = []
-                self._cases = [case for case in listed if case.get("scored")]
+                listed = self._listing("tests.real_world")
+                cases = listed if isinstance(listed, list) else []
+                self._cases = [case for case in cases if case.get("scored")]
             return self._cases
+
+    def suites(self) -> dict[str, list[str]]:
+        """
+        Each eval suite's case ids, from `python -m tests.harbor_eval list --json` (once).
+        """
+        with self._cases_lock:
+            if self._suites is None:
+                listed = self._listing("tests.harbor_eval")
+                listed = listed if isinstance(listed, dict) else {}
+                self._suites = {suite: listed.get(suite, []) for suite in SUITE_NAMES}
+            return self._suites
+
+    def _listing(self, module: str) -> Any:
+        try:
+            result = subprocess.run(
+                [*self.launcher.python, "-m", module, "list", "--json"],
+                capture_output=True,
+                timeout=60,
+            )
+            return json.loads(result.stdout) if result.returncode == 0 else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
 
 
 def make_panel_server(config: Config, port: int | None = None) -> PanelServer:
@@ -112,7 +131,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             case ["api", "runs", run_id, "events"]:
                 self._events(run_id)
             case ["api", "jobs", name]:
-                detail = job_detail(config.HARBOR_JOBS_DIR, name)
+                detail = job_detail(config.HARBOR_JOBS_DIR, name, runs_dir=config.PANEL_RUNS_DIR)
                 if detail is None:
                     self._error(HTTPStatus.NOT_FOUND, "No such job.")
                 else:
@@ -131,26 +150,35 @@ class PanelHandler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.FORBIDDEN, f"Missing the {PANEL_HEADER} header.")
             return
         parts = [part for part in self.path.split("?", 1)[0].split("/") if part]
+        launcher = self.server.launcher
         match parts:
             case ["api", "runs"]:
-                body = self._body()
-                if body is None:
-                    return
-                try:
-                    settings = RunSettings.model_validate(body)
-                except ValidationError as exc:
-                    message = "; ".join(error["msg"] for error in exc.errors())
-                    self._error(HTTPStatus.BAD_REQUEST, message)
-                    return
-                record = self.server.launcher.start(settings)
-                self._json(record.model_dump(mode="json"), HTTPStatus.CREATED)
+                settings = self._settings(RunSettings)
+                if settings is not None:
+                    record = launcher.start(settings)
+                    self._json(record.model_dump(mode="json"), HTTPStatus.CREATED)
+            case ["api", "suites"]:
+                suite = self._settings(SuiteSettings)
+                if suite is not None:
+                    launched = launcher.start_suite(suite)
+                    self._json(launched.model_dump(mode="json"), HTTPStatus.CREATED)
             case ["api", "runs", run_id, "stop"]:
-                if self.server.launcher.stop(run_id):
+                if launcher.stop(run_id):
                     self._json({"stopping": True})
                 else:
-                    self._error(HTTPStatus.CONFLICT, "That run is not running an audit.")
+                    self._error(HTTPStatus.CONFLICT, "Nothing of that run can be stopped now.")
             case _:
                 self._error(HTTPStatus.NOT_FOUND, "No such endpoint.")
+
+    def _settings[S: BaseModel](self, model: type[S]) -> S | None:
+        body = self._body()
+        if body is None:
+            return None
+        try:
+            return model.model_validate(body)
+        except ValidationError as exc:
+            self._error(HTTPStatus.BAD_REQUEST, "; ".join(e["msg"] for e in exc.errors()))
+            return None
 
     def _host_allowed(self) -> bool:
         if self.headers.get("Host") in self.server.allowed_hosts:
@@ -232,21 +260,30 @@ class PanelHandler(BaseHTTPRequestHandler):
     def _options(self) -> dict[str, Any]:
         config = self.server.config
         runs = list_runs(config.PANEL_RUNS_DIR, config.HARBOR_JOBS_DIR)
-        costs: dict[str, list[float]] = {}
+        # Per model: the mean cost of one audit, and of one AdMon question
+        audits: dict[str, list[float]] = {}
+        questions: dict[str, list[float]] = {}
         for run in runs:
-            auditor_run = run.kind == "e2e" or run.title.split(",")[0] in AUDITOR_SUITES
-            if run.cost_usd is None or not auditor_run:
+            suite = run.title.split(",")[0]
+            if run.cost_usd is None:
                 continue
-            audits = run.trials or 1
-            costs.setdefault(run.models[0], []).append(run.cost_usd / audits)
+            if run.kind == "e2e" or suite in AUDITOR_SUITES:
+                costs = audits
+            elif suite == "admon":
+                costs = questions
+            else:
+                continue
+            costs.setdefault(run.models[0], []).append(run.cost_usd / (run.trials or 1))
         default_model = get_default_model()
-        models = sorted({default_model, config.ADMON_MODEL, *costs} - {"default", "oracle"})
+        known = {default_model, config.ADMON_MODEL, *audits, *questions}
         return {
             "cases": self.server.cases(),
-            "models": models,
+            "suites": self.server.suites(),
+            "models": sorted(known - {"default", "oracle"}),
             "default_model": default_model,
             "admon_model": config.ADMON_MODEL,
-            "cost_per_audit": {model: sum(c) / len(c) for model, c in costs.items()},
+            "cost_per_audit": {model: sum(c) / len(c) for model, c in audits.items()},
+            "cost_per_question": {model: sum(c) / len(c) for model, c in questions.items()},
             "auditors": ["platform", "consolidated", "baseline"],
         }
 
