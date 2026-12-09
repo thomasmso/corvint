@@ -34,6 +34,7 @@ from adtech_agents.panel.runs import (
     save_run,
 )
 from adtech_agents.panel.server import PanelServer
+from adtech_agents.schemas import AuditReport
 from adtech_agents.step_logger import model_name
 from adtech_agents.usage import cost_usd, usage_by_model
 from tests.scripted_model import ScriptedModel
@@ -255,6 +256,13 @@ FAKE_PYTHON = textwrap.dedent(
             {"case_id": "mindustry_ios_max_clean", "scored": True, "runnable": False},
         ]))
     elif module == "tests.real_world" and command == "run-app":
+        if "--fix" in args:
+            print("== Fixing the findings (integration agent)", flush=True)
+            fixed = {"rule_id": "MAX-AD-LOAD-MISSING", "change": "load " + arg("--fix")}
+            fix = {"summary": "One fix.", "fixed": [fixed], "not_fixed": []}
+            open(os.path.join(arg("--out"), "fix.json"), "w").write(json.dumps(fix))
+            diff = "+model " + (arg("--model") if "--model" in args else "default")
+            open(os.path.join(arg("--out"), "fix.diff"), "w").write(diff)
         print("== Building", flush=True)
         if os.environ.get("FAKE_AUDIT") == "hang":
             time.sleep(60)
@@ -605,6 +613,28 @@ def test_launcher_runs_a_case_s_app(
     assert (folder / "app.log").read_text().startswith("== Building\n")
 
 
+def test_launcher_fixes_the_findings_before_running_the_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = _launcher(tmp_path, monkeypatch, "ok")
+    _finished_run(launcher, "r1", auditor_model="gpt-6.2-astra")
+    with pytest.raises(RunFailed, match="no report to fix"):
+        launcher.start_app("r1", fix=True)
+    report = launcher.runs_dir / "r1" / "report.json"
+    report.write_text(AuditReport(summary="", findings=[], rejected_findings=[]).model_dump_json())
+    assert launcher.start_app("r1", fix=True).fix
+    app = _wait_for_app(launcher, "r1")
+    folder = launcher.runs_dir / "r1" / "app"
+    assert (app.status, app.fix) == ("shown", True)
+    assert (folder / "app.log").read_text().startswith("== Fixing the findings")
+    assert str(report) in (folder / "fix.json").read_text()
+    assert (folder / "fix.diff").read_text() == "+model gpt-6.2-astra"
+    # A plain run afterwards drops the fix's output
+    launcher.start_app("r1")
+    assert not _wait_for_app(launcher, "r1").fix
+    assert not (folder / "fix.json").exists()
+
+
 def test_launcher_runs_one_app_at_a_time_and_stops_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -647,5 +677,16 @@ def test_the_app_endpoints(panel: PanelServer, tmp_path: Path) -> None:
     assert after["record"]["status"] == "shown"
     assert after["step"] == "Waiting for the interstitial"
     assert after["screen"] is True
+    assert (after["fix"], after["diff"]) == (None, None)
     assert _request(panel, "GET", "/api/runs/r1/app/screen.png") == (200, b"PNG")
+
+    (panel.launcher.runs_dir / "r1" / "report.json").write_text(
+        AuditReport(summary="", findings=[], rejected_findings=[]).model_dump_json()
+    )
+    assert _request(panel, "POST", "/api/runs/r1/app", {"fix": True}, headers)[0] == 201
+    _wait_for_app(panel.launcher, "r1")
+    fixed = json.loads(_request(panel, "GET", "/api/runs/r1/app")[1])
+    assert fixed["record"]["fix"] is True
+    assert fixed["fix"]["fixed"][0]["rule_id"] == "MAX-AD-LOAD-MISSING"
+    assert fixed["diff"] == "+model default"
     assert _request(panel, "GET", "/api/runs/r2/app/screen.png")[0] == 404

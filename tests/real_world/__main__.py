@@ -7,6 +7,7 @@ Inspect real-world cases:
     uv run python -m tests.real_world max-account [--case <case_id>] --out <file>
     uv run python -m tests.real_world score <case_id> --report <adtech audit output> [--board]
     uv run python -m tests.real_world run-app <case_id> --out <dir> [--timeout <s>] [--avd <name>]
+        [--fix <report.json>] [--model <model>]
 
 A checked-out case is a git worktree of the pinned commit, so `git -C <dir> diff` shows every
 change the case made. Delete the directory when done. `verify` checks out every case and compares
@@ -25,6 +26,7 @@ from pathlib import Path
 from adtech_agents.schemas import AuditReport
 from adtech_agents.scoring import score_case
 from tests.real_world.cases import CASES, find_case
+from tests.real_world.fix_app import integration_fix
 from tests.real_world.gh_game_source_utils import (
     CACHE_DIR,
     NO_CHANGES,
@@ -65,6 +67,10 @@ def main() -> int:
     run.add_argument("--out", type=Path, required=True, help="For screen.png and emulator.log.")
     run.add_argument("--timeout", type=float, default=180.0, help="Seconds to wait for the ad.")
     run.add_argument("--avd", help="The virtual device (default CORVINT_AVD or the first).")
+    run.add_argument(
+        "--fix", type=Path, help="An audit report: the integration agent fixes it before the build."
+    )
+    run.add_argument("--model", help="The integration agent's model (default the auditor's).")
     args = parser.parse_args()
 
     match args.command:
@@ -115,8 +121,10 @@ def main() -> int:
             print(score_case(report.findings, case.scored(args.board)).model_dump_json())
         case "run-app":
             try:
-                shown = run_app(find_case(args.case_id), args.out, args.timeout, args.avd)
-            except (AppRunError, CheckoutError, OSError) as exc:
+                args.out.mkdir(parents=True, exist_ok=True)
+                fix = None if args.fix is None else integration_fix(args.fix, args.out, args.model)
+                shown = run_app(find_case(args.case_id), args.out, args.timeout, args.avd, fix)
+            except (AppRunError, CheckoutError, OSError, ValueError) as exc:
                 print(f"Error: {exc}", flush=True)
                 return FAILED
             return SHOWN if shown else NOT_SHOWN

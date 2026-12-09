@@ -175,6 +175,8 @@ export interface Check {
 
 export interface AppRecord {
   status: "running" | "shown" | "not_shown" | "error" | "stopped";
+  /** The integration agent fixed the run's findings before the build. */
+  fix: boolean;
   started_at: string;
   finished_at: string | null;
   error: string | null;
@@ -187,6 +189,15 @@ export interface AppDetail {
   step: string | null;
   log: string[];
   screen: boolean;
+  fix: FixReport | null;
+  /** `git diff` of the integration agent's edits. */
+  diff: string | null;
+}
+
+export interface FixReport {
+  summary: string;
+  fixed: { rule_id: string; change: string }[];
+  not_fixed: string[];
 }
 
 const NO_SERVER = "The panel server is not running. Start it with `adtech panel`, then reload.";
@@ -232,7 +243,7 @@ export const api = {
   stop: (id: string) => request<{ stopping: boolean }>(`/api/runs/${encodeURIComponent(id)}/stop`, post()),
   events: (id: string) => new EventSource(`/api/runs/${encodeURIComponent(id)}/events`),
   app: (id: string) => request<AppDetail>(`/api/runs/${encodeURIComponent(id)}/app`),
-  startApp: (id: string) => request<AppRecord>(`/api/runs/${encodeURIComponent(id)}/app`, post()),
+  startApp: (id: string, fix = false) => request<AppRecord>(`/api/runs/${encodeURIComponent(id)}/app`, post({ fix })),
   stopApp: (id: string) => request<{ stopping: boolean }>(`/api/runs/${encodeURIComponent(id)}/app/stop`, post()),
   screen: (id: string, version: string) =>
     `/api/runs/${encodeURIComponent(id)}/app/screen.png?v=${encodeURIComponent(version)}`,

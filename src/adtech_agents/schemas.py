@@ -167,6 +167,27 @@ class AuditReport(BaseModel):
     rejected_findings: list[RejectedFinding]
 
 
+class FixedFinding(BaseModel):
+    rule_id: str
+    change: str
+    """
+    What was changed, e.g. "set the mediation provider to MAX in AndroidAds.java".
+    """
+
+
+class FixReport(BaseModel):
+    """
+    The integration agent's account of its edits.
+    """
+
+    summary: str
+    fixed: list[FixedFinding]
+    not_fixed: list[str]
+    """
+    Each finding left alone, with why (e.g. "MAX-NETWORK-NOT-ENABLED: an account change").
+    """
+
+
 class AccountFact(BaseModel):
     tool: str
     """

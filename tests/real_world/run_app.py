@@ -1,10 +1,12 @@
 """
 Build a real-world case, run it on the Android emulator and wait for its interstitial:
 
-    uv run python -m tests.real_world run-app <case_id> --out <dir>
+    uv run python -m tests.real_world run-app <case_id> --out <dir> [--fix <report.json>]
 
-It checks the case out, builds it with the game's `build` command (the SDK key and package name
-come from ~/.gradle/gradle.properties, as for any build of the forks), starts the emulator if no
+It checks the case out (with `--fix`, the integration agent then fixes the report's findings in
+the checkout, writing `<dir>/fix.diff` and `<dir>/fix.json`), builds it with the game's `build`
+command (the SDK key and package name come from ~/.gradle/gradle.properties, as for any build of
+the forks), starts the emulator if no
 device is connected, installs and starts the app, and waits until AppLovin's full-screen ad
 activity is in front. The emulator runs with its window, and stays up afterwards: the first
 launch shows AppLovin's privacy prompt, which someone taps through there.
@@ -48,9 +50,16 @@ def runnable(case: Case) -> bool:
     return game_of(case).run is not None
 
 
-def run_app(case: Case, out: Path, timeout: float = 180.0, avd: str | None = None) -> bool:
+def run_app(
+    case: Case,
+    out: Path,
+    timeout: float = 180.0,
+    avd: str | None = None,
+    fix: Callable[[Path], None] | None = None,
+) -> bool:
     """
     True once the case's interstitial is on screen, False if it was not within `timeout` seconds.
+    `fix`, when given, edits the checkout before it is built (`--fix`: the integration agent).
     """
     game = game_of(case)
     if game.run is None:
@@ -64,6 +73,9 @@ def run_app(case: Case, out: Path, timeout: float = 180.0, avd: str | None = Non
 
     step("Checking out the case")
     with checkout_case(case) as app:
+        if fix is not None:
+            step("Fixing the findings (integration agent)")
+            fix(app)
         step(f"Building ({game.build})")
         stream([*shlex.split(game.build), "--console=plain"], app, env, redact)
         apk = app / game.run.apk

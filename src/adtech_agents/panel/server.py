@@ -12,7 +12,7 @@ The control panel's HTTP server (`adtech panel`): the built page from `PANEL_DIS
     POST /api/runs/{id}/stop     stop a run or a suite
     GET  /api/runs/{id}/app      running a case run's app on the Android emulator: state and log
     GET  /api/runs/{id}/app/screen.png   the device's screen when it ended
-    POST /api/runs/{id}/app      run it (see `Launcher.start_app`)
+    POST /api/runs/{id}/app      run it; with {"fix": true}, fixed first (`Launcher.start_app`)
     POST /api/runs/{id}/app/stop stop it
     GET  /api/jobs/{name}        one Harbor job, per trial, with how the panel launched it
     GET  /api/options            cases, suites, models and costs for the New run form
@@ -53,7 +53,7 @@ from adtech_agents.panel.runs import (
     mark_interrupted,
     run_folder,
 )
-from adtech_agents.schemas import AuditReport
+from adtech_agents.schemas import AuditReport, FixReport
 
 PANEL_HEADER = "X-Corvint-Panel"
 MAX_BODY_BYTES = 64 * 1024
@@ -193,11 +193,14 @@ class PanelHandler(BaseHTTPRequestHandler):
                 else:
                     self._error(HTTPStatus.CONFLICT, "Nothing of that run can be stopped now.")
             case ["api", "runs", run_id, "app"]:
+                body = self._body()
+                if body is None:
+                    return
                 if (problem := self._app_problem(run_id)) is not None:
                     self._error(HTTPStatus.CONFLICT, problem)
                     return
                 try:
-                    app = launcher.start_app(run_id)
+                    app = launcher.start_app(run_id, fix=bool(body.get("fix")))
                 except RunFailed as exc:
                     self._error(HTTPStatus.CONFLICT, str(exc))
                     return
@@ -276,6 +279,11 @@ class PanelHandler(BaseHTTPRequestHandler):
         except OSError:
             log = []
         steps = [line.removeprefix(APP_STEP) for line in log if line.startswith(APP_STEP)]
+        try:
+            fix = FixReport.model_validate_json((folder / "fix.json").read_text())
+            diff = (folder / "fix.diff").read_text(errors="replace")
+        except (OSError, ValidationError):
+            fix, diff = None, None
         self._json(
             {
                 "problem": self._app_problem(run_id),
@@ -283,6 +291,8 @@ class PanelHandler(BaseHTTPRequestHandler):
                 "step": steps[-1] if steps else None,
                 "log": log[-MAX_APP_LOG_LINES:],
                 "screen": (folder / "screen.png").is_file(),
+                "fix": None if fix is None else fix.model_dump(mode="json"),
+                "diff": diff,
             }
         )
 

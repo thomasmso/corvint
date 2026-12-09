@@ -144,38 +144,45 @@ class Launcher:
         threading.Thread(target=self._execute_suite, args=(record,), daemon=True).start()
         return record
 
-    def start_app(self, run_id: str) -> AppRecord:
+    def start_app(self, run_id: str, fix: bool = False) -> AppRecord:
         """
         Run a finished case run's app on the Android emulator; one at a time, as there is one
-        emulator. The caller checks that the case can run there.
+        emulator. With `fix`, the integration agent first fixes the run's findings in the build's
+        checkout (on the run's auditor model). The caller checks that the case can run there.
         """
         record = load_run(self.runs_dir, run_id)
         if record is None or record.settings.case_id is None:
             raise RunFailed("Only a run on a case has an app to run.")
         if record.status == "running":
             raise RunFailed("The run is still going.")
+        report = run_folder(self.runs_dir, run_id) / "report.json"
+        if fix and not report.is_file():
+            raise RunFailed("The run has no report to fix.")
         with self._lock:
             if any(key.endswith(APP_SUFFIX) for key in self._processes):
                 raise RunFailed("An app is already running on the emulator.")
             folder = app_folder(self.runs_dir, run_id)
             folder.mkdir(parents=True, exist_ok=True)
-            (folder / "app.log").unlink(missing_ok=True)
-            (folder / "screen.png").unlink(missing_ok=True)
-            app = AppRecord(started_at=datetime.now(UTC))
+            for name in ("app.log", "screen.png", "fix.json", "fix.diff"):
+                (folder / name).unlink(missing_ok=True)
+            app = AppRecord(started_at=datetime.now(UTC), fix=fix)
             save_app(self.runs_dir, run_id, app)
             # Reserved until the thread starts the command
             self._processes[run_id + APP_SUFFIX] = _PENDING
-        threading.Thread(
-            target=self._execute_app, args=(run_id, record.settings.case_id, app), daemon=True
-        ).start()
+        command = ["run-app", record.settings.case_id, "--out", str(folder)]
+        if fix:
+            command += ["--fix", str(report)]
+            if record.settings.auditor_model:
+                command += ["--model", record.settings.auditor_model]
+        threading.Thread(target=self._execute_app, args=(run_id, command, app), daemon=True).start()
         return app
 
-    def _execute_app(self, run_id: str, case_id: str, app: AppRecord) -> None:
+    def _execute_app(self, run_id: str, run_app: list[str], app: AppRecord) -> None:
         key = run_id + APP_SUFFIX
         folder = app_folder(self.runs_dir, run_id)
         env = dict(os.environ)
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [".", env.get("PYTHONPATH")]))
-        command = self._command("tests.real_world", "run-app", case_id, "--out", str(folder))
+        command = self._command("tests.real_world", *run_app)
         try:
             code = self._tracked(
                 key, command, folder / "app.log", env, self.config.PANEL_APP_TIMEOUT_SECONDS

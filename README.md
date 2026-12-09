@@ -375,10 +375,19 @@ shows AppLovin's privacy prompt: tap Continue in the emulator. For a demo of the
 `spd_android_max_board_clean` (clean with the board, as it has the account's AdMob app ID), then
 run its app: neither case's defects stop the debug build's launch interstitial.
 `spd_android_max_multi_fixable`'s do: its app shows no ad until the three fixes are made (the
-key back to `BuildConfig.APPLOVIN_SDK_KEY`, so no key goes into the code). The same from the command line:
+key back to `BuildConfig.APPLOVIN_SDK_KEY`, so no key goes into the code).
+
+"Fix with the integration agent and run" makes them: the integration agent (on the run's auditor
+model) gets the run's findings and fixes them in the build's checkout, never yours, with three
+tools: `search_code`, `read_file_lines` and `replace_text` (text that occurs exactly once in one
+file). It has no shell, git or network. Its steps are in the log, and the page shows what it
+fixed, what it left alone and why, and the diff; then the app is built and run as before. It
+fixes only what the report found. The same from the command line:
 
 ```bash
 uv run python -m tests.real_world run-app spd_android_max_board_clean --out /tmp/spd-app
+uv run python -m tests.real_world run-app spd_android_max_multi_fixable --out /tmp/spd-app \
+    --fix runs/<run>/report.json --model gpt-6.2-astra
 ```
 
 The `harbor` group adds the model prices; without it, costs show as unknown. Each run's record,
@@ -458,6 +467,9 @@ src/adtech_agents/
   board.py                   the message board: members, messages, JSONL file, waiting
   tools/board_tools.py       post_message, wait_for_reply, read_messages; with_board
   workflows/board_workflow.py  AdMon's loop answering board messages during an audit
+  agents/integration_agent.py  the integration agent: fixes a run's findings in a copy
+  tools/edit_code.py         replace_text, the integration agent's one editing tool
+  workflows/fix_workflow.py  one run of the integration agent on a report's findings
   usage.py                   token use per model from an audit log, and its cost
   panel/                     the control panel's server: runs, jobs, live board stream, launcher
 panel/                       the control panel's page (React, built with Vite into panel/dist)

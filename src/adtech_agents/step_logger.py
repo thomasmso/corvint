@@ -165,6 +165,8 @@ def describe_tool_call(name: str, arguments: str) -> str:
         case "read_file_lines":
             path = _shown(args.get("path"), MAX_ARGS_CHARS)
             return f"Reading {path}, lines {args.get('start_line')}-{args.get('end_line')}…"
+        case "replace_text":
+            return f"Editing {_shown(args.get('path'), MAX_ARGS_CHARS)}…"
         case "get_account" | "check_sdk_key":
             return "Checking the SDK key in the MAX account…"
         case "find_apps" | "get_app":

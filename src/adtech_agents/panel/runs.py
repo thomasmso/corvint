@@ -160,9 +160,11 @@ class AppRecord(BaseModel):
     """
     Running a finished run's case on the Android emulator (`python -m tests.real_world run-app`),
     in the run's `app/` folder with its output (`app.log`) and screenshot (`screen.png`).
+    With `fix`, the integration agent first fixed the run's findings (`fix.json`, `fix.diff`).
     """
 
     status: AppStatus = "running"
+    fix: bool = False
     started_at: datetime
     finished_at: datetime | None = None
     error: str | None = None

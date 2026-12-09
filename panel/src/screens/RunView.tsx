@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type AppDetail, type AuditReport, type BoardMessage, type Member, type RunRecord } from "../api";
+import { api, type AppDetail, type AuditReport, type FixReport, type BoardMessage, type Member, type RunRecord } from "../api";
 import { Callout, Loading, Stat, StatusPill } from "../components";
 import { duration, money, seconds } from "../format";
 
@@ -105,7 +105,9 @@ export default function RunView({ runId }: { runId: string }) {
       </div>
       <Outcome record={record} />
       {error && <p className="tone-bad">{error}</p>}
-      {!running && record.settings.case_id && <AppRun runId={runId} />}
+      {!running && record.settings.case_id && (
+        <AppRun runId={runId} canFix={record.status === "finished" && (record.findings ?? 0) > 0} />
+      )}
       <div className="grid-detail">
         <div className="stack" style={{ gap: 14 }}>
           {record.settings.board && <Timeline messages={messages} start={start} end={end} />}
@@ -251,8 +253,11 @@ const APP_OUTCOMES: Record<string, { tone: "good" | "warn" | "bad"; title: strin
   stopped: { tone: "warn", title: "Stopped" },
 };
 
-/** Build the run's case and run it on the Android emulator until its interstitial shows. */
-function AppRun({ runId }: { runId: string }) {
+/**
+ * Build the run's case and run it on the Android emulator until its interstitial shows; with the
+ * fix, the integration agent first fixes the run's findings in the build's copy of the code.
+ */
+function AppRun({ runId, canFix }: { runId: string; canFix: boolean }) {
   const [app, setApp] = useState<AppDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -278,9 +283,9 @@ function AppRun({ runId }: { runId: string }) {
   const record = app.record;
   if (app.problem && !record) return null;
   const outcome = record && !running ? APP_OUTCOMES[record.status] : null;
-  const start = () => {
+  const start = (fix: boolean) => {
     setError(null);
-    api.startApp(runId).then(
+    api.startApp(runId, fix).then(
       () => api.app(runId).then(setApp),
       (e: Error) => setError(e.message),
     );
@@ -296,16 +301,24 @@ function AppRun({ runId }: { runId: string }) {
             Stop
           </button>
         ) : (
-          <button className="primary" onClick={start} disabled={app.problem !== null}>
-            {record ? "Run the app again" : "Run the app"}
-          </button>
+          <>
+            <button onClick={() => start(false)} disabled={app.problem !== null}>
+              {record && !record.fix ? "Run the app again" : "Run the app"}
+            </button>
+            {canFix && (
+              <button className="primary" onClick={() => start(true)} disabled={app.problem !== null}>
+                Fix with the integration agent and run
+              </button>
+            )}
+          </>
         )}
       </div>
       <div className="card-body stack" style={{ gap: 10 }}>
         {!record && (
           <p className="small muted">
-            Builds this case, starts it on the emulator (booting it if needed) and waits for the interstitial. The
-            first launch shows AppLovin's privacy prompt: tap Continue in the emulator window.
+            Builds this case, starts it on the emulator (booting it if needed) and waits for the interstitial. With
+            the fix, the integration agent first fixes this run's findings in the build's copy of the code. The first
+            launch shows AppLovin's privacy prompt: tap Continue in the emulator window.
           </p>
         )}
         {running && record && (
@@ -320,6 +333,7 @@ function AppRun({ runId }: { runId: string }) {
           </Callout>
         )}
         {error && <p className="tone-bad">{error}</p>}
+        {record?.fix && app.fix && <FixResult fix={app.fix} diff={app.diff} />}
         {app.screen && !running && record && (
           <img
             src={api.screen(runId, record.finished_at ?? record.started_at)}
@@ -337,6 +351,35 @@ function AppRun({ runId }: { runId: string }) {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function FixResult({ fix, diff }: { fix: FixReport; diff: string | null }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="strong">The integration agent's changes</div>
+      {fix.fixed.map((f) => (
+        <div key={f.rule_id + f.change} className="small">
+          <span className="mono">{f.rule_id}</span> {f.change}
+        </div>
+      ))}
+      {fix.not_fixed.map((n) => (
+        <div key={n} className="small muted">
+          Not fixed: {n}
+        </div>
+      ))}
+      <div className="small secondary">{fix.summary}</div>
+      {diff && (
+        <>
+          <button className="work-toggle" onClick={() => setOpen(!open)}>
+            <span>{open ? "▾" : "▸"}</span>
+            <span>Diff · {diff.split("\n").filter((l) => /^[+-][^+-]/.test(l)).length} lines changed</span>
+          </button>
+          {open && <div className="log">{diff}</div>}
+        </>
+      )}
     </div>
   );
 }
