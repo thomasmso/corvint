@@ -5,6 +5,11 @@ import { Callout, Loading, Stat } from "../components";
 import { money } from "../format";
 
 const DEFAULT = "";
+const AUDITOR_HINTS: Record<string, string> = {
+  platform: "One auditor per platform (iOS or Android), with that platform's procedure and rule wording.",
+  consolidated: "One auditor for both platforms, with both procedures in one prompt.",
+  baseline: "No procedure or rule descriptions, only rule IDs and code search: what the model does on its own.",
+};
 
 export default function NewRun() {
   const [options, setOptions] = useState<Options | null>(null);
@@ -113,6 +118,7 @@ export default function NewRun() {
                 <option key={a}>{a}</option>
               ))}
             </select>
+            <span className="muted">{AUDITOR_HINTS[auditor]}</span>
           </label>
         </div>
         <label className="check">
