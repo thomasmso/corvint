@@ -87,6 +87,7 @@ export default function RunView({ runId }: { runId: string }) {
   const admonNotes = messages.filter((m) => m.sender === "admon" && m.kind === "note");
   const waited = admonNotes.reduce((sum, m) => sum + (m.waited_ms ?? 0), 0);
   const replies = new Map(messages.filter((m) => m.reply_to).map((m) => [m.reply_to!, m]));
+  const said = messages.filter((m) => m.kind !== "note");
   const title = record.settings.case_id ?? record.settings.repo ?? record.id;
 
   return (
@@ -119,20 +120,9 @@ export default function RunView({ runId }: { runId: string }) {
                   open={running && i === blocks.length - 1}
                 />
               ) : (
-                <Bubble
-                  key={block.message.id}
-                  message={block.message}
-                  start={start}
-                  reply={replies.get(block.message.id)}
-                  messages={messages}
-                />
+                <Handoff key={block.message.id} message={block.message} start={start} />
               ),
             )}
-            {messages
-              .filter((m) => (m.kind === "question" || m.kind === "claim") && !replies.has(m.id))
-              .map((m) => (
-                <Pending key={`p${m.id}`} message={m} status={statuses.get(m.id)} start={start} running={running} />
-              ))}
             {running && (
               <div className="small muted row">
                 <span className="dot pulse" style={{ color: "var(--accent)" }} />
@@ -145,13 +135,41 @@ export default function RunView({ runId }: { runId: string }) {
                 {record.findings !== null && ` with ${record.findings} finding${record.findings === 1 ? "" : "s"}`}
               </div>
             )}
-            {!running && record.settings.board && !messages.some((m) => m.kind !== "note") && (
-              <p className="small muted">The auditor did not post anything to AdMon in this run.</p>
-            )}
             {!record.settings.board && messages.length === 0 && (
               <p className="muted">No message board in this run; the auditor's log is on the right.</p>
             )}
           </div>
+          {record.settings.board && (
+            <div className="card">
+              <div className="card-header">
+                <span className="strong">Agent conversation</span>
+                <span className="muted">
+                  {said.length} message{said.length === 1 ? "" : "s"} between the auditor and AdMon
+                </span>
+              </div>
+              <div className="card-body thread">
+                {said.map((message) => (
+                  <Bubble
+                    key={message.id}
+                    message={message}
+                    start={start}
+                    reply={replies.get(message.id)}
+                    messages={messages}
+                  />
+                ))}
+                {messages
+                  .filter((m) => (m.kind === "question" || m.kind === "claim") && !replies.has(m.id))
+                  .map((m) => (
+                    <Pending key={`p${m.id}`} message={m} status={statuses.get(m.id)} start={start} running={running} />
+                  ))}
+                {said.length === 0 && (
+                  <p className="small muted">
+                    {running ? "No messages yet." : "The auditor did not post anything to AdMon in this run."}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
         </div>
         <div className="stack side" style={{ gap: 16 }}>
           <div className="stats">
@@ -356,7 +374,7 @@ function Bubble({
   }
   return (
     <>
-      <div className={`bubble-row ${right ? "right" : ""}`}>
+      <div id={bubbleId(message)} className={`bubble-row ${right ? "right" : ""}`}>
         <div className="bubble-wrap">
           <div className="row small">
             <span className="strong">{NAMES[message.sender]}</span>
@@ -379,6 +397,23 @@ function Bubble({
         </div>
       </div>
     </>
+  );
+}
+
+const bubbleId = (message: BoardMessage) => `message-${message.id}`;
+
+/** Where a message went in the trajectory; the message itself is in the conversation below. */
+function Handoff({ message, start }: { message: BoardMessage; start: string }) {
+  const to = message.recipient === "all" ? "everyone" : NAMES[message.recipient];
+  const jump = () => document.getElementById(bubbleId(message))?.scrollIntoView({ behavior: "smooth", block: "center" });
+  return (
+    <button className={`handoff ${message.sender}`} onClick={jump}>
+      <span className="faint">+{Math.round(seconds(start, message.timestamp))} s</span>
+      <span>
+        {NAMES[message.sender]} → {to}: {message.kind} {message.id}
+      </span>
+      <span className="faint">↓</span>
+    </button>
   );
 }
 
