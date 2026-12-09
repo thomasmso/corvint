@@ -6,7 +6,7 @@ import { money, shortCase } from "../format";
 import { AUDITOR_HINTS, DEFAULT, NewTabs } from "./NewRun";
 
 const SUITES: Record<SuiteName, string> = {
-  "real-world": "Real-world Android apps, each with one defect or none",
+  "real-world": "Open-source games pinned to a commit, each with one defect or none",
   fixtures: "Generated iOS test apps",
   admon: "Questions and claims about the MAX account, answered by AdMon",
 };
