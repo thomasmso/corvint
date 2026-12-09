@@ -5,7 +5,8 @@ them).
 
 The Shattered Pixel Dungeon cases are edits on top of its clean MAX integration: the iOS
 development set (`tests/evals/cases.jsonl`) ported to Android where the rule exists on Android,
-plus Android-only defects. Anchors are tab-indented Java, matching the fork's style.
+plus Android-only defects. Anchors are tab-indented Java, matching the fork's style. The Mindustry
+(iOS) cases are in `mindustry_cases`.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from adtech_agents.rules import RuleId
 from adtech_agents.scoring import ExpectedFinding
 from tests.changes import Change, Edit, WriteFile
 from tests.real_world.gh_game_source_utils import Case, load_games
+from tests.real_world.mindustry_cases import MINDUSTRY_CASES
 
 GAMES = load_games()
 SHATTERED_PIXEL_DUNGEON = GAMES["shattered-pixel-dungeon"]
@@ -560,6 +562,7 @@ CASES = [
         # reloaded after it is shown
         [_expect("MAX-AD-RELOAD-MISSING", [ADS], "interstitial")],
     ),
+    *MINDUSTRY_CASES,
 ]
 
 

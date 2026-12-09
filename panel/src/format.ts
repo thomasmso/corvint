@@ -34,7 +34,10 @@ export function seconds(fromIso: string, toIso: string): number {
 }
 
 export function shortCase(caseId: string): string {
-  return caseId.replace(/^spd_android_max_/, "spd ");
+  return caseId
+    .replace(/^spd_android_max_/, "spd ")
+    .replace(/^mindustry_ios_max_/, "mindustry ")
+    .replace(/^mindustry_ios_upstream$/, "mindustry upstream");
 }
 
 /** `"MAX-OTHER (admobSampleAppId): The main…"` → `"MAX-OTHER"`. */

@@ -53,6 +53,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 "tests/generate_fixtures.py" = ["E501"]
 # Embeds Java source from the game forks, whose lines follow the game's style.
 "tests/real_world/cases.py" = ["E501"]
+"tests/real_world/mindustry_cases.py" = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["adtech_agents", "commons", "tests"]
