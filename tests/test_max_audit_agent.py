@@ -84,6 +84,19 @@ def test_baseline_gets_bare_rule_ids_and_our_requirements_but_no_procedure() -> 
     assert agent.model_settings.tool_choice is None
 
 
+def test_baseline_inspect_is_the_baseline_with_inspect_app_project_first() -> None:
+    baseline = _instructions(build_audit_agent("baseline", ("ios",), SNAPSHOT))
+    agent = build_audit_agent("baseline-inspect", ("ios",), SNAPSHOT)
+    instructions = _instructions(agent)
+    assert instructions.replace("Call inspect_app_project, then find", "Find").split() == (
+        baseline.split()
+    )
+    assert set(_tools(agent)) == {"inspect_app_project", "search_code", "read_file_lines"}
+    assert "Podfile" in _tools(agent)["inspect_app_project"]
+    assert "AndroidManifest.xml" in _tools(agent)["inspect_app_project"]
+    assert agent.model_settings.tool_choice == "inspect_app_project"
+
+
 def _output(summary: str, findings: list[Finding]) -> str:
     return AgentOutput(summary=summary, findings=findings).model_dump_json()
 

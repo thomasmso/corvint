@@ -8,6 +8,8 @@ MAX Audit Agents: read-only auditors of AppLovin MAX integrations, built for one
   the subject format the grader matches, no title or description) and our own requirements
   (newest SDK versions, required adapters, consent flow), no procedure, to measure what the model
   brings on its own.
+- `baseline-inspect`: `baseline` plus inspect_app_project, called first, to separate what the
+  deterministic project inspection adds from what the procedure and rule catalog add.
 """
 
 from __future__ import annotations
@@ -30,8 +32,13 @@ from adtech_agents.tools.code_search import read_file_lines_tool, search_code_to
 from adtech_agents.tools.common import AuditContext
 from adtech_agents.tools.inspect_app_project import build_inspect_app_project_tool
 
-AuditorMode = Literal["platform", "consolidated", "baseline"]
-AUDITOR_MODES: tuple[AuditorMode, ...] = ("platform", "consolidated", "baseline")
+AuditorMode = Literal["platform", "consolidated", "baseline", "baseline-inspect"]
+AUDITOR_MODES: tuple[AuditorMode, ...] = (
+    "platform",
+    "consolidated",
+    "baseline",
+    "baseline-inspect",
+)
 
 _INTROS: dict[Platform | Literal["all"], str] = {
     "ios": """\
@@ -152,6 +159,11 @@ _BASELINE_PROCEDURE = """\
 Find any AppLovin MAX integration errors in this repository, using search_code and
 read_file_lines, then return a 2-4 sentence factual summary and the findings."""
 
+_BASELINE_INSPECT_PROCEDURE = """\
+## Procedure
+Call inspect_app_project, then find any AppLovin MAX integration errors in this repository, using
+search_code and read_file_lines, then return a 2-4 sentence factual summary and the findings."""
+
 _BASELINE_VERSIONS = """\
 3. Never state SDK or adapter versions from memory; the newest SDK releases, fetched by our code,
    are under Requirements."""
@@ -168,6 +180,10 @@ def build_audit_agent(
     tools = [search_code_tool, read_file_lines_tool]
     settings = get_default_model_settings()
     match mode:
+        case "baseline-inspect":
+            platforms = PLATFORMS
+            name = "MAX Audit Agent (baseline with inspection)"
+            instructions = _baseline_instructions(reference, _BASELINE_INSPECT_PROCEDURE)
         case "platform":
             if len(platforms) != 1:
                 raise ValueError(f"platform mode audits one platform, got {platforms}")
@@ -222,13 +238,13 @@ def _consolidated_instructions() -> str:
     )
 
 
-def _baseline_instructions(reference: ReferenceData) -> str:
+def _baseline_instructions(reference: ReferenceData, procedure: str = _BASELINE_PROCEDURE) -> str:
     policies = render_rule_policies(
         reference.latest_sdk_version, reference.latest_android_sdk_version
     )
     return (
         "You are a read-only auditor of AppLovin MAX SDK integrations in iOS and Android apps.\n\n"
-        f"{_ground_rules('all', _BASELINE_VERSIONS, 'ids below')}\n\n{_BASELINE_PROCEDURE}\n\n"
+        f"{_ground_rules('all', _BASELINE_VERSIONS, 'ids below')}\n\n{procedure}\n\n"
         "## Requirements\nThis product's own requirements, beyond MAX's documentation:\n"
         f"{policies}\n\n"
         f"## Rule ids\n{render_rule_ids(PLATFORMS, titles=False)}\n"

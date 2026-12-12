@@ -2,7 +2,7 @@
 Corvint as a Harbor installed agent: installs this checkout into the task container and runs
 `adtech audit` on `/app`, writing the report where the verifier reads it.
 
-    --ak auditor=platform|consolidated|baseline   (default platform)
+    --ak auditor=platform|consolidated|baseline|baseline-inspect   (default platform)
     --ak reference_data=<path>                   (default tests/evals/reference_data.json)
     --ak board=true                              (the board suite: audit with the message board)
     --ak admon_model=<model>                     (with the board; default Config.ADMON_MODEL)

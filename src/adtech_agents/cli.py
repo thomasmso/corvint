@@ -308,7 +308,7 @@ def _add_auditor_argument(parser: argparse.ArgumentParser) -> None:
         default="platform",
         help="platform: one auditor per detected platform (default); consolidated: one auditor "
         "for iOS and Android; baseline: bare rule ids, our requirements and code search only, no "
-        "procedure or rule titles.",
+        "procedure or rule titles; baseline-inspect: baseline plus inspect_app_project.",
     )
 
 
