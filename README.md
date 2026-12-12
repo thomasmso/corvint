@@ -1,13 +1,31 @@
 # Corvint (adtech-agents v0)
 
-Corvint is an agent that audits AppLovin MAX ad SDK integrations in iOS apps. It reads an app's
-`Podfile`, `Info.plist` and Swift or Objective-C source, reports integration defects with file and
-line citations (missing mediation adapters, an outdated SDK, ads that are never loaded, missing
-delegates, initialization at the wrong time, privacy settings), and, if you agree, opens a GitHub
-pull request that adds the missing adapter pods. You talk to it in the terminal with `adtech chat`.
+Corvint is a multi-agent system that audits AppLovin MAX ad SDK integrations in iOS and Android
+apps. The Audit Agent reads an app's dependencies, manifests and source and reports integration
+defects with file and line citations (missing mediation adapters, an outdated SDK, ads that are
+never loaded or reloaded, missing delegates, initialization at the wrong time, privacy settings).
+The AdMon Agent checks the code against the publisher's MAX account (SDK key, ad unit IDs, enabled
+networks), and the Integration Agent fixes the findings in a copy of the code. You talk to it in
+the terminal with `adtech chat`.
 
 This README gets you from a fresh clone to a running agent and a reproduced evaluation. Sections 1
-to 4 are all you need for the audit and the evaluation; section 6 (pull requests) is optional.
+to 5 are all you need for the audit and the evaluation; sections 6 to 8 are optional.
+
+## Quick start
+
+Needs [uv](https://docs.astral.sh/uv/) and an OpenAI API key. One audit of a test app takes about
+20 seconds and a few cents:
+
+```bash
+git clone https://github.com/thomasmso/corvint.git && cd corvint
+uv sync
+cp .env.example .env    # then set OPENAI_API_KEY=sk-... in .env
+uv run adtech audit --repo tests/fixtures/ios_swift_max_ad_delegate_missing
+```
+
+It prints a JSON report whose finding should be `MAX-AD-DELEGATE-MISSING`: the rewarded ad in
+`PuzzleQuest/Ads/RewardedAdController.swift` never gets its delegate set. To reproduce the paper's results, see
+[Reproducing the paper](#reproducing-the-paper).
 
 ## 1. Prerequisites
 
@@ -51,8 +69,8 @@ cp .env.example .env
 Open `.env` and set `OPENAI_API_KEY=sk-...`. `adtech` reads `.env` from the directory you run it
 in; variables exported in your shell take precedence. `.env` is git-ignored; never commit it.
 
-Optional: set `OPENAI_DEFAULT_MODEL` (in `.env` or your shell) to try another OpenAI model. The
-reported results use the default, `gpt-5.6-luna`.
+Optional: set `OPENAI_DEFAULT_MODEL` (in `.env` or your shell) to try another OpenAI model; the
+default is `gpt-5.6-luna`. The paper's Harbor runs pick the model with `-m` instead (section 5).
 
 Leave `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH` empty unless you set up pull requests
 (section 6). Tracing to the OpenAI dashboard is off, because traces would contain the audited code.
@@ -99,6 +117,8 @@ real-world case checked out with `uv run python -m tests.real_world checkout <ca
   the subject format the grader matches) and our own requirements no model could know (the newest
   SDK versions, the required Google and Unity Ads adapters, a consent flow); no procedure, no rule
   titles or descriptions and no `inspect_app_project`, to measure what the model brings on its own.
+- `baseline-inspect`: the baseline plus `inspect_app_project` as the first call, to measure what
+  the deterministic inspection adds on its own.
 
 ## 5. Reproduce the evaluation
 
@@ -151,9 +171,12 @@ The grader is code, not an LLM judge (`src/adtech_agents/scoring.py`):
    A case passes with no misses and no false positives.
 4. Precision and recall are totals over the suite.
 
-### Matching the numbers in the paper
+### Matching the earlier fixture results
 
-- **The paper's 49 cases** are all of the current cases except
+These are the development set's numbers (generated iOS test apps); the paper's main results are
+the real-world Harbor runs in [Reproducing the paper](#reproducing-the-paper).
+
+- **The development set's 49 cases** are all of the current cases except
   `ios_swift_max_network_missing_admob`, which was added afterwards. To compare, leave that row
   out of the totals (the JSON file has per-case `tp`, `fp` and `fn`).
 - **Expect noise.** Identical runs of the same prompt differed by up to five passed cases. The paper
@@ -231,6 +254,48 @@ PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/admon \
 
 The task instruction lists the rule ids and the report format, so other Harbor agents can be
 scored on the same tasks.
+
+### Reproducing the paper
+
+The paper's results are Harbor runs on the 53 real-world holdout cases (26 on Shattered Pixel
+Dungeon for Android, 27 on Mindustry for iOS). Needs Docker and `uv sync --group harbor`. Export
+the tasks once, and check them with the oracle (free, must score 1 on every task):
+
+```bash
+uv run python -m tests.harbor_eval export --suite real-world --out harbor-tasks/real-world
+PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/real-world -a oracle -n 4
+```
+
+Then one run per configuration. `-k` is the number of trials per case, `-n` how many run at once:
+
+```bash
+# RQ1 and RQ2: the full auditor on two models, 3 trials per case
+PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/real-world \
+    -a tests.harbor_eval.agent:CorvintAgent -m openai/gpt-6.2-astra --ak auditor=platform -k 3 -n 4
+PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/real-world \
+    -a tests.harbor_eval.agent:CorvintAgent -m openai/gpt-5-nano --ak auditor=platform -k 3 -n 4
+
+# RQ3: the guidance ablation on Astra, 1 trial per case (the full rung is the RQ1 run)
+PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/real-world \
+    -a tests.harbor_eval.agent:CorvintAgent -m openai/gpt-6.2-astra --ak auditor=baseline -k 1 -n 4
+PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/real-world \
+    -a tests.harbor_eval.agent:CorvintAgent -m openai/gpt-6.2-astra --ak auditor=baseline-inspect -k 1 -n 4
+
+# RQ2: AdMon on Nano, 27 account questions, 3 trials each
+uv run python -m tests.harbor_eval export --suite admon --out harbor-tasks/admon
+PYTHONPATH=. uv run --group harbor harbor run -p harbor-tasks/admon \
+    -a tests.harbor_eval.agent:AdMonAgent -m openai/gpt-5-nano -k 3 -n 8
+```
+
+**Approximate cost** (the paper's runs): Astra about $0.29 per Android trial and $0.41 per iOS
+trial, so about $55 for the 3-trial run and $10 to $15 for each 1-trial ablation; Nano about $1
+for its 3-trial run. Compare the job's mean `reward` and `passed` with the paper's tables
+(`harbor view jobs`, or the panel). Expect a few trials of noise between runs.
+
+The paper also reports a version of the Android scores that counts one extra finding as right: the
+clean Shattered Pixel Dungeon integration consumes its interstitial frequency cap even when no ad
+is shown, a real revenue leak the auditor reports as `MAX-OTHER (interstitial-frequency-cap)`.
+Harbor scores it as a false positive; the paper's "leak counted" columns do not.
 
 ## 6. Optional: pull requests through a GitHub App
 
@@ -443,7 +508,7 @@ src/adtech_agents/
   agents/max_chat_agent.py   the chat agent: loads its text, tool list
   prompts/<locale>/chat.toml the chat agent's text (only `en` so far)
   tools/chat_tools.py        audit_project and install_pods, per-conversation state and limits
-  agents/max_audit_agent.py  the auditors (platform, consolidated, baseline): prompts and tools
+  agents/max_audit_agent.py  the auditors (platform, consolidated, baseline, baseline-inspect): prompts and tools
   workflows/audit_max_integration_workflow.py  inspect, run the auditor(s), validate citations
   tools/inspect_app_project.py platform detection; Podfile and Info.plist parsing
   tools/android_project.py   Gradle dependencies, manifests and buildConfigFields
