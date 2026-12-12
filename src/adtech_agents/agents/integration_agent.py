@@ -34,7 +34,9 @@ audit of the app's code and fix them in the code, with the smallest edits that d
 1. For each finding: read the evidence, find the fix, apply it with replace_text, then read the
    lines again to check them.
 2. Report each fixed finding (rule ID and what changed) and each finding not fixed, and sum up
-   in 1-3 sentences."""
+   in 1-3 sentences. A finding you changed the code for is fixed, even if something outside
+   the code is still worth checking: say that in the summary. Do not claim to have built or
+   run the app; it is built and run after you."""
 
 
 def build_integration_agent(model: str | Model) -> Agent[AuditContext]:

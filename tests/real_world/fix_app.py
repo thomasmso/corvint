@@ -35,6 +35,8 @@ def integration_fix(report: Path, out: Path, model: str | None) -> Callable[[Pat
         logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(message)s", force=True)
         logging.getLogger("httpx").setLevel(logging.WARNING)
         print(f"{len(findings.findings)} findings to fix", flush=True)
+        # Staged so the diff afterwards is only the agent's, in files the case added too
+        subprocess.run(["git", "-C", str(app), "add", "-A"], capture_output=True, check=True)
         ctx = Context.create(Config())
         try:
             result = asyncio.run(fix_findings(app, findings, ctx, model))
